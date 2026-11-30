@@ -76,7 +76,7 @@ describe("question flags", () => {
   });
 });
 
-describe("prize codes", () => {
+describe("winner verification codes", () => {
   let db: Db;
   let clock: ReturnType<typeof fakeClock>;
   beforeEach(async () => {
@@ -102,7 +102,7 @@ describe("prize codes", () => {
     expect(newPrizeCode()).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   });
 
-  it("gives last week's top 3 their own private code, and nobody else", async () => {
+  it("gives only last week's winner a private code, and nobody else", async () => {
     const players = [await makePlayer(db), await makePlayer(db), await makePlayer(db), await makePlayer(db)];
     clock.set("2026-11-18T18:00:00Z"); // week of Nov 16
     const answers = async () => {
@@ -127,15 +127,25 @@ describe("prize codes", () => {
     clock.set("2026-11-24T15:00:00Z"); // the following Tuesday
     const first = await myLastWeekPrize(players[0]);
     expect(first).toMatchObject({ weekStart: "2026-11-16", rank: 1 });
-    expect((await myLastWeekPrize(players[2]))?.rank).toBe(3);
-    expect(await myLastWeekPrize(players[3])).toBeNull(); // 4th place: no code
+    expect(await myLastWeekPrize(players[1])).toBeNull(); // 2nd place: no code
+    expect(await myLastWeekPrize(players[2])).toBeNull();
+    expect(await myLastWeekPrize(players[3])).toBeNull();
     // Stable once created, and each code is different.
     expect((await myLastWeekPrize(players[0]))!.code).toBe(first!.code);
     const all = await ensurePrizeCodes("2026-11-16");
-    expect(new Set(all.map((c) => c.code)).size).toBe(3);
+    expect(all).toHaveLength(1);
   });
 
-  it("gives no codes for weeks before prizes started", async () => {
+  it("never shows old 2nd/3rd-place codes", async () => {
+    const [a, b] = [await makePlayer(db), await makePlayer(db)];
+    await db.query("insert into prize_codes (week_start, player_id, rank, code) values ('2026-11-16', $1, 1, 'AAAA-AAAA'), ('2026-11-16', $2, 2, 'BBBB-BBBB')", [a, b]);
+    clock.set("2026-11-24T15:00:00Z");
+    expect((await myLastWeekPrize(a))?.code).toBe("AAAA-AAAA");
+    expect(await myLastWeekPrize(b)).toBeNull();
+    expect((await ensurePrizeCodes("2026-11-16")).map((c) => c.code)).toEqual(["AAAA-AAAA"]);
+  });
+
+  it("gives no codes for weeks before codes started", async () => {
     const a = await makePlayer(db);
     clock.set("2026-11-11T18:00:00Z");
     await playDay(a, "1");

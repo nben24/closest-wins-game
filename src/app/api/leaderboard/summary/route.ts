@@ -6,7 +6,7 @@ import { myLastWeekPrize } from "@/lib/server/prizes";
 
 /**
  * Who's leading today / this week / last week, for the home screen (scores only),
- * plus the viewer's OWN prize code if they finished top 3 last week.
+ * plus the viewer's OWN verification code if they won last week.
  */
 export const GET = route(async () => {
   const player = await requirePlayer();

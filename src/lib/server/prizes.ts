@@ -7,9 +7,11 @@ import { weeklyBoard } from "@/lib/server/leaderboard";
 import { addDays, gameDateOf, weekStartOf } from "@/lib/time";
 
 /**
- * Private prize claim codes. When a week ends, each top-3 finisher gets a random
- * code. Only that player (on their own home screen) and the admin can see it,
- * so "I'm the winner" claims can be checked: the real winner can read you the code.
+ * Private winner verification codes. When a week ends, the 1st-place finisher
+ * (everyone tied for 1st) gets a random code. Only that player (on their own home
+ * screen) and the admin can see it, so "I'm the winner" claims can be checked: the
+ * real winner can read you the code. Not tied to any prize.
+ * (Older rows for 2nd/3rd place from the first week stay in the table but are never shown.)
  */
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
@@ -28,7 +30,7 @@ export interface PrizeCode {
   code: string;
 }
 
-/** Create codes for a finished week's top 3 (idempotent). Weeks before prizes started, or not yet over, get none. */
+/** Codes for a finished week's winner(s) (idempotent). Weeks before codes started, or not yet over, get none. */
 export async function ensurePrizeCodes(weekStart: string): Promise<PrizeCode[]> {
   if (weekStart < PRIZE_CODES_FROM_WEEK || addDays(weekStart, 6) >= gameDateOf(now())) return [];
   const db = await getDb();
@@ -38,7 +40,7 @@ export async function ensurePrizeCodes(weekStart: string): Promise<PrizeCode[]> 
   );
   if (existing.length === 0) {
     const board = await weeklyBoard(NOBODY, weekStart, 10);
-    for (const r of board.top.filter((r) => r.rank <= 3)) {
+    for (const r of board.top.filter((r) => r.rank === 1)) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const rows = await db.query(
           `insert into prize_codes (week_start, player_id, rank, code) values ($1::date, $2, $3, $4)
@@ -52,7 +54,7 @@ export async function ensurePrizeCodes(weekStart: string): Promise<PrizeCode[]> 
     }
     return ensurePrizeCodesRead(weekStart);
   }
-  return existing.map((e) => ({ weekStart: e.week_start, playerId: e.player_id, rank: e.rank, code: e.code }));
+  return existing.filter((e) => e.rank === 1).map((e) => ({ weekStart: e.week_start, playerId: e.player_id, rank: e.rank, code: e.code }));
 }
 
 async function ensurePrizeCodesRead(weekStart: string): Promise<PrizeCode[]> {
@@ -61,10 +63,10 @@ async function ensurePrizeCodesRead(weekStart: string): Promise<PrizeCode[]> {
     "select to_char(week_start, 'YYYY-MM-DD') as week_start, player_id, rank, code from prize_codes where week_start = $1::date order by rank",
     [weekStart],
   );
-  return rows.map((e) => ({ weekStart: e.week_start, playerId: e.player_id, rank: e.rank, code: e.code }));
+  return rows.filter((e) => e.rank === 1).map((e) => ({ weekStart: e.week_start, playerId: e.player_id, rank: e.rank, code: e.code }));
 }
 
-/** The viewer's own code for last week, if they finished top 3. Never returns anyone else's code. */
+/** The viewer's own code for last week, if they won it. Never returns anyone else's code. */
 export async function myLastWeekPrize(playerId: string): Promise<{ weekStart: string; rank: number; code: string } | null> {
   const lastWeek = addDays(weekStartOf(gameDateOf(now())), -7);
   const codes = await ensurePrizeCodes(lastWeek);

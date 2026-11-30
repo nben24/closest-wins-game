@@ -104,19 +104,17 @@ interface Prize {
   code: string;
 }
 
-const PLACE = ["", "1st", "2nd", "3rd"];
-
-/** Shown only to a weekly top-3 finisher: their private claim code. */
+/** Shown only to last week's winner: their private verification code. */
 function PrizeCard({ prize }: { prize: Prize }) {
   return (
     <section className="card border-sun p-5 text-center" aria-labelledby="prize-heading">
-      <p className="text-4xl" aria-hidden="true">{prize.rank === 1 ? "🏆" : prize.rank === 2 ? "🥈" : "🥉"}</p>
+      <p className="text-4xl" aria-hidden="true">🏆</p>
       <h2 id="prize-heading" className="title mt-1 font-display text-2xl text-sun">
-        You finished {PLACE[prize.rank]} last week!
+        You won last week!
       </h2>
-      <p className="mt-2 text-base text-ink-soft">Your prize code (week of {formatGameDate(prize.weekStart)}):</p>
+      <p className="mt-2 text-base text-ink-soft">Your winner verification code (week of {formatGameDate(prize.weekStart)}):</p>
       <p className="mt-1 font-display text-4xl tracking-widest tabular-nums select-all">{prize.code}</p>
-      <p className="mt-2 text-sm text-ink-soft">Only you can see this. Send it to the person who runs the game to claim a prize.</p>
+      <p className="mt-2 text-sm text-ink-soft">Only you can see this. If the host asks, share it to confirm you&apos;re the winner.</p>
     </section>
   );
 }

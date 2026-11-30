@@ -111,7 +111,7 @@ export default async function AdminLeaderboard(props: PageProps<"/admin/leaderbo
     pastWeeks(NOBODY, 12),
     allTimeStats(),
   ]);
-  // Private claim codes for each finished week's top 3 (created on first view).
+  // Private verification codes for each finished week's winner (created on first view).
   const codes = new Map<string, string>();
   for (const w of champions) for (const c of await ensurePrizeCodes(w.weekStart)) codes.set(`${w.weekStart}:${c.playerId}`, c.code);
 
@@ -160,7 +160,7 @@ export default async function AdminLeaderboard(props: PageProps<"/admin/leaderbo
 
       <Panel title="Past champions (top 3 of each finished week)">
         <p className="mb-3 text-sm text-ink-soft">
-          From the week of Nov 16 on, each top-3 finisher sees a private prize code on their home screen. To check a prize claim, ask for the code and match it here.
+          From the week of Nov 16 on, each week&apos;s winner sees a private verification code on their home screen. Players aren&apos;t told it&apos;s for a prize. To confirm someone really won, ask for the code and match it here.
         </p>
         {champions.length === 0 ? (
           <p className="text-ink-soft">No finished weeks yet. The first one locks in after Sunday ends (New York time).</p>
@@ -182,7 +182,7 @@ export default async function AdminLeaderboard(props: PageProps<"/admin/leaderbo
                       <span className="tabular-nums text-ink-soft">{r.daysPlayed}d · avg {formatPoints(r.average ?? 0)}</span>
                       <span className="w-14 text-right font-bold tabular-nums">{formatPoints(r.total)}</span>
                       {codes.get(`${w.weekStart}:${r.playerId}`) && (
-                        <code className="rounded bg-paper px-1.5 py-0.5 text-xs font-bold tracking-wider" title="Prize claim code — only this player sees it">
+                        <code className="rounded bg-paper px-1.5 py-0.5 text-xs font-bold tracking-wider" title="Winner verification code — only this player sees it">
                           {codes.get(`${w.weekStart}:${r.playerId}`)}
                         </code>
                       )}
