@@ -42,6 +42,12 @@ import { STORED_TYPE_SQL, today } from "@/lib/server/challenges";
  */
 
 export const MAX_BATCH = 5;
+/** Typo guard only (someone typing 10000). The monthly limits are what really bound generation. */
+export const MAX_JOB_QUANTITY = 1000;
+/** maxApiCallsPerJob is sized for a 50-question batch; bigger batches get proportionally more. */
+export function apiCallCapFor(targetCount: number, setting: number): number {
+  return Math.max(setting, Math.ceil((setting * targetCount) / 50));
+}
 const LEASE_SECONDS = 120;
 
 export interface JobParams {
@@ -107,7 +113,8 @@ export async function monthlyUsage(sql?: Sql): Promise<{ costUsd: number; propos
 }
 
 async function budgetProblem(sql: Sql, job: JobRow, s: AppSettings, plannedProposals = 0): Promise<string | null> {
-  if (job.api_calls >= s.maxApiCallsPerJob) return `This job reached its limit of ${s.maxApiCallsPerJob} API calls.`;
+  const cap = apiCallCapFor(job.target_count, s.maxApiCallsPerJob);
+  if (job.api_calls >= cap) return `This job reached its limit of ${cap} API calls.`;
   const m = await monthlyUsage(sql);
   if (m.costUsd >= s.monthlyCostLimitUsd) return `Monthly estimated AI cost limit reached ($${m.costUsd.toFixed(2)} of $${s.monthlyCostLimitUsd}).`;
   if (m.proposals + plannedProposals > s.monthlyQuestionLimit) return `Monthly question generation limit reached (${m.proposals} of ${s.monthlyQuestionLimit}).`;
@@ -140,7 +147,7 @@ async function recordUsage(sql: Sql, jobId: string, candidateId: string | null, 
 export async function createJob(params: JobParams, actor: string, trigger: "manual" | "auto" = "manual"): Promise<string> {
   if (!getAiProvider()) throw new ApiError(503, "ai_not_configured", "AI generation is unavailable: ANTHROPIC_API_KEY is not configured.");
   const s = await getSettings();
-  const quantity = Math.max(1, Math.min(Math.floor(params.quantity), s.maxQuestionsPerJob));
+  const quantity = Math.max(1, Math.min(Math.floor(params.quantity), MAX_JOB_QUANTITY));
   const db = await getDb();
   const m = await monthlyUsage(db);
   if (m.proposals >= s.monthlyQuestionLimit) throw new ApiError(409, "monthly_limit", "This month's generation limit has been reached.");

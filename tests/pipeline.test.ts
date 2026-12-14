@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "@/lib/db";
 import { updateSettings } from "@/lib/server/admin/settings";
-import { advanceJob, createJob, decide, setSourceCheckerForTests, sourceExactAnswer } from "@/lib/server/ai/pipeline";
+import { advanceJob, apiCallCapFor, createJob, decide, MAX_JOB_QUANTITY, setSourceCheckerForTests, sourceExactAnswer } from "@/lib/server/ai/pipeline";
 import { setAiProviderForTests, type AiProvider, type CallUsage } from "@/lib/server/ai/provider";
 import type { Proposal, Research } from "@/lib/server/ai/schemas";
 import { eligiblePool } from "@/lib/server/challenges";
@@ -65,6 +65,22 @@ const params = { quantity: 1, categories: [], difficulty: { easy: 40, medium: 40
 describe("generation pipeline", () => {
   it("is disabled without credentials", async () => {
     await expect(createJob(params, "admin")).rejects.toMatchObject({ code: "ai_not_configured" });
+  });
+
+  it("has no per-batch cap beyond a typo guard", async () => {
+    setAiProviderForTests(new FakeProvider([proposal()], () => research()));
+    await updateSettings({ monthlyQuestionLimit: 5000 }, "admin");
+    const big = await createJob({ ...params, quantity: 300 }, "admin");
+    const typo = await createJob({ ...params, quantity: 99999 }, "admin");
+    const rows = await db.query<{ id: string; target_count: number }>("select id, target_count from generation_jobs");
+    expect(rows.find((r) => r.id === big)!.target_count).toBe(300);
+    expect(rows.find((r) => r.id === typo)!.target_count).toBe(MAX_JOB_QUANTITY);
+  });
+
+  it("scales the per-job API call limit with batch size", () => {
+    expect(apiCallCapFor(10, 150)).toBe(150);
+    expect(apiCallCapFor(50, 150)).toBe(150);
+    expect(apiCallCapFor(200, 150)).toBe(600);
   });
 
   it("asks each batch for different, under-represented question types", async () => {

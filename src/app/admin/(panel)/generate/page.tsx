@@ -6,7 +6,7 @@ import { Badge, inputCls, Panel } from "@/components/admin/ui";
 import { categoryLabel } from "@/lib/labels";
 import { CATEGORIES } from "@/lib/content-checks";
 import { getSettings } from "@/lib/server/admin/settings";
-import { listJobs, monthlyUsage } from "@/lib/server/ai/pipeline";
+import { listJobs, MAX_JOB_QUANTITY, monthlyUsage } from "@/lib/server/ai/pipeline";
 import { aiStatus } from "@/lib/server/ai/provider";
 
 export default async function GeneratePage() {
@@ -28,8 +28,11 @@ export default async function GeneratePage() {
           <ActionForm action={createJobAction} submitLabel="Generate more" submitClass="btn-primary">
             <div className="grid gap-4 md:grid-cols-2">
               <label className="block text-sm font-bold">
-                How many approved-quality questions (max {settings.maxQuestionsPerJob})
-                <input name="quantity" type="number" min={1} max={settings.maxQuestionsPerJob} defaultValue={Math.min(25, settings.maxQuestionsPerJob)} className={inputCls} />
+                How many approved-quality questions
+                <input name="quantity" type="number" min={1} max={MAX_JOB_QUANTITY} defaultValue={25} className={inputCls} />
+                <span className="mt-1 block text-xs font-normal text-ink-soft">
+                  No per-batch cap. Each question can take up to 2 tries, and the batch pauses if it hits the monthly limit ({usage.proposals} of {settings.monthlyQuestionLimit} tries used this month).
+                </span>
               </label>
               <fieldset className="text-sm font-bold">
                 Difficulty mix (%)

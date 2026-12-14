@@ -3,7 +3,7 @@ import { QUESTIONS_PER_DAY } from "@/config/game";
 import { CATEGORIES } from "@/lib/content-checks";
 import { addDays } from "@/lib/time";
 import { getSettings } from "@/lib/server/admin/settings";
-import { advanceJob, createJob, monthlyUsage, runnableJobIds } from "@/lib/server/ai/pipeline";
+import { advanceJob, createJob, MAX_JOB_QUANTITY, monthlyUsage, runnableJobIds } from "@/lib/server/ai/pipeline";
 import { getAiProvider } from "@/lib/server/ai/provider";
 import { replaceRemovedScheduled, fillSchedule, getPlayableChallenge, inventoryStatus, today } from "@/lib/server/challenges";
 import { getDb } from "@/lib/db";
@@ -57,7 +57,7 @@ export async function runDailyMaintenance(budgetMs = 240_000): Promise<Record<st
         await notifyAdmin("budget", "warning", "Automatic generation skipped: monthly limit reached.", `budget-month:${t.slice(0, 7)}`);
       } else {
         const need = (s.inventoryThresholdDays - inv.inventoryDays) * QUESTIONS_PER_DAY;
-        const quantity = Math.max(5, Math.min(s.maxQuestionsPerJob, need));
+        const quantity = Math.max(5, Math.min(MAX_JOB_QUANTITY, need));
         try {
           log.autoJob = await createJob(
             { quantity, categories: [...CATEGORIES], difficulty: { easy: 40, medium: 40, hard: 20 }, instructions: "" },

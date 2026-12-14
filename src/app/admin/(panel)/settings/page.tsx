@@ -54,8 +54,7 @@ export default async function SettingsPage() {
           </Panel>
           <Panel title="Cost controls">
             <div className="grid gap-3 sm:grid-cols-2">
-              {num("maxQuestionsPerJob", "Max questions per job", s.maxQuestionsPerJob, "Hard cap 100. Proposals are capped at 2× this.")}
-              {num("maxApiCallsPerJob", "Max API calls per job", s.maxApiCallsPerJob, "A job pauses when it reaches this.")}
+              {num("maxApiCallsPerJob", "Max API calls per job", s.maxApiCallsPerJob, "For a 50-question batch; bigger batches get proportionally more. A job pauses when it reaches its limit.")}
               {num("monthlyQuestionLimit", "Monthly proposal limit", s.monthlyQuestionLimit, "Candidates generated per calendar month (UTC).")}
               {num("monthlyCostLimitUsd", "Monthly estimated cost limit (USD)", s.monthlyCostLimitUsd, "Estimated from list prices; jobs pause when reached. With Haiku, a full month of fresh questions is about $2–4.", "0.01")}
               {num("maxRetriesPerCandidate", "Retries per candidate", s.maxRetriesPerCandidate, "Research retries after a transient failure.")}
