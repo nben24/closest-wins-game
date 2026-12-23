@@ -103,22 +103,28 @@ export function textMentionsNumber(text: string, n: number): boolean {
   const candidates = new Set<string>();
   const abs = Math.abs(n);
   candidates.add(String(abs));
-  if (!Number.isInteger(abs)) {
-    candidates.add(abs.toFixed(1));
-    candidates.add(abs.toFixed(2));
-  }
+  // "12.50" for 12.5, but never a rounded figure ("12.3" is not 12.34).
+  if (!Number.isInteger(abs)) for (const s of [abs.toFixed(1), abs.toFixed(2)]) if (Number(s) === abs) candidates.add(s);
   const words: [number, string[]][] = [[1e9, ["billion", "bn"]], [1e6, ["million", "m"]], [1e3, ["thousand"]]];
   for (const [v, names] of words) {
     if (abs >= v) {
       const x = abs / v;
       for (const s of [String(Number(x.toFixed(1))), String(Number(x.toFixed(2))), String(Number(x.toFixed(3)))]) {
-        for (const w of names) candidates.add(`${s} ${w}`);
+        // Sources round big numbers ("8.85 million"), but only accept a close rounding.
+        if (Math.abs(Number(s) * v - abs) <= abs * 0.005) for (const w of names) candidates.add(`${s} ${w}`);
       }
     }
   }
   const small = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
   if (Number.isInteger(abs) && abs <= 12) candidates.add(small[abs]);
-  return [...candidates].some((c) => new RegExp(`(^|[^0-9.])${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i").test(t));
+  // A negative answer needs a minus sign or a word for it.
+  const sign = n < 0 && !/\b(below|minus|negative)\b/.test(t) ? "-" : "";
+  return [...candidates].some((c) => {
+    // Whole numbers and whole words only: 124 is not in "124.5", nor "ten" in "often".
+    const before = /^[a-z]/.test(c) ? "(^|[^a-z0-9-])" : sign ? "(^|[^0-9.])-" : "(^|[^0-9.])";
+    const after = /[a-z]$/.test(c) ? "(?![a-z0-9])" : "(?![0-9]|\\.[0-9])";
+    return new RegExp(`${before}${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${after}`, "i").test(t);
+  });
 }
 
 export async function fetchSourceText(rawUrl: string): Promise<{ text: string; title: string; finalUrl: string }> {

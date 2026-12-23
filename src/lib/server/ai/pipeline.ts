@@ -1,13 +1,14 @@
 import "server-only";
 import crypto from "node:crypto";
 import { getDb, type Sql } from "@/lib/db";
-import { runContentChecks, wordingChecks, type CheckResult, type QuestionDraft } from "@/lib/content-checks";
-import { mostSimilar, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
+import { hasRelativeTime, runContentChecks, wordingChecks, type CheckResult, type QuestionDraft } from "@/lib/content-checks";
+import { mostSimilar, sameFact, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
 import { getSettings, type AppSettings } from "@/lib/server/admin/settings";
 import { AiError, getAiProvider, type AiProvider, type CallUsage } from "@/lib/server/ai/provider";
 import { ProposalSchema, type Proposal, type Research } from "@/lib/server/ai/schemas";
 import { now } from "@/lib/server/clock";
 import { ApiError } from "@/lib/server/errors";
+import { lockQuestionBank } from "@/lib/server/locks";
 import { audit, notifyAdmin } from "@/lib/server/notify";
 import { checkSource, type SourceCheck } from "@/lib/server/source-check";
 import { cleanPlayerPeriod } from "@/lib/format";
@@ -364,14 +365,15 @@ async function typePlanFor(db: Sql, job: JobRow, count: number, jobTypes: (strin
 async function proposeBatch(job: JobRow, count: number, s: AppSettings, provider: AiProvider): Promise<void> {
   const db = await getDb();
   const subjects = await db.query<{ s: string }>(
-    "select coalesce(nullif(subject_key, ''), left(prompt, 60)) as s from questions where status <> 'rejected' order by created_at desc limit 400",
+    "select coalesce(nullif(subject_key, ''), left(prompt, 60)) as s from questions order by created_at desc limit 400",
   );
-  const jobSubjects = await db.query<{ s: string; t: string | null }>(
-    "select proposal->>'subject' as s, proposal->>'question_type' as t from generation_candidates where job_id = $1 and status <> 'rejected'",
+  // Rejected ideas are listed too, so later chunks don't propose them again.
+  const jobSubjects = await db.query<{ s: string | null; t: string | null; rejected: boolean }>(
+    "select left(proposal->>'subject', 60) as s, proposal->>'question_type' as t, status = 'rejected' as rejected from generation_candidates where job_id = $1",
     [job.id],
   );
   const history = await playHistory(db);
-  const { plan, crowded } = await typePlanFor(db, job, count, jobSubjects.map((r) => r.t), history.recent);
+  const { plan, crowded } = await typePlanFor(db, job, count, jobSubjects.filter((r) => !r.rejected).map((r) => r.t), history.recent);
   await setJob(job.id, { progress_note: `Proposing ${count} question idea(s)…` });
   let result: Awaited<ReturnType<AiProvider["propose"]>>;
   try {
@@ -380,7 +382,7 @@ async function proposeBatch(job: JobRow, count: number, s: AppSettings, provider
       categories: job.params.categories,
       difficulty: job.params.difficulty,
       instructions: job.params.instructions,
-      avoidSubjects: [...subjects, ...jobSubjects].map((r) => r.s).filter(Boolean),
+      avoidSubjects: [...subjects, ...jobSubjects].map((r) => r.s).filter((x): x is string => Boolean(x)),
       typePlan: plan,
       crowdedTypes: crowded,
       feedback: feedbackText(history.played, history.recent.map((r) => r.prompt)),
@@ -470,9 +472,11 @@ export function sourceExactAnswer(p: Proposal, r: Research): number | null {
   return gap <= 0.1 ? v : null;
 }
 
-function valuesMatch(expected: number, found: number | null): boolean {
+/** Calendar years must match exactly: the usual 0.5% would let 1975 pass for 1969. */
+function valuesMatch(expected: number, found: number | null, isYear = false): boolean {
   if (found === null || !Number.isFinite(found)) return false;
   if (expected === found) return true;
+  if (isYear) return false;
   const tol = Math.max(Math.abs(expected) * 0.005, Number.isInteger(expected) ? 0 : 0.05);
   return Math.abs(expected - found) <= tol;
 }
@@ -500,7 +504,7 @@ export function arithmeticProblems(p: Proposal, r: Research): string[] {
   if (r.value_in_source !== null && !valuesMatch(computed, r.value_in_source)) {
     out.push(`the fact-checker's own numbers work out to ${computed}, not the ${r.value_in_source} it reported`);
   }
-  if (!valuesMatch(p.answer, computed)) out.push(`re-adding the fact-checker's numbers gives ${computed}, but the question's answer is ${p.answer}`);
+  if (!valuesMatch(p.answer, computed, p.scoring_type === "year")) out.push(`re-adding the fact-checker's numbers gives ${computed}, but the question's answer is ${p.answer}`);
   if (type === "team_stats" && r.combine === "sum") {
     const years = [...prompt.matchAll(/\b(?:19|20)\d\d\b/g)].map((m) => Number(m[0]));
     if (years.length >= 2) {
@@ -535,7 +539,7 @@ export function decide(p: Proposal, research: Research, source: SourceCheck, dup
   if (research.conflicting_sources) reasons.push("Sources conflict.");
   if (research.is_ambiguous) reasons.push(`Possibly ambiguous: ${research.ambiguity_notes || "see notes"}`);
   if (!research.matches_wording) reasons.push("Evidence does not match the question's wording, unit or period exactly.");
-  if (!valuesMatch(p.answer, research.value_in_source)) reasons.push(`The fact-checker found ${research.value_in_source ?? "no number"}${research.unit_in_source ? ` ${research.unit_in_source}` : ""}, but the question's answer is ${p.answer}.`);
+  if (!valuesMatch(p.answer, research.value_in_source, p.scoring_type === "year")) reasons.push(`The fact-checker found ${research.value_in_source ?? "no number"}${research.unit_in_source ? ` ${research.unit_in_source}` : ""}, but the question's answer is ${p.answer}.`);
   for (const a of arithmeticProblems(p, research)) reasons.push(`Math check: ${a}.`);
   if (research.source_url) {
     try {
@@ -555,17 +559,24 @@ export function decide(p: Proposal, research: Research, source: SourceCheck, dup
 /**
  * Relaxed auto-approval, step 1 (pure): the research step itself must have found
  * a source that supports this exact answer, with no conflict or ambiguity.
+ * Relaxed mode forgives a page we couldn't open; it never forgives a page we did
+ * open that lacks the quote, or a quote that lacks the number (unless computed).
  * Returns blocking reasons (empty = eligible for the double-check).
  */
-export function relaxedBlockers(p: Proposal, research: Research): string[] {
+export function relaxedBlockers(p: Proposal, research: Research, source?: SourceCheck): string[] {
   const out: string[] = [];
   if (research.verdict !== "supported") out.push(`research verdict was "${research.verdict}"`);
   if (research.conflicting_sources) out.push("sources conflict");
   if (research.is_ambiguous) out.push("possibly ambiguous");
+  if (research.matches_wording === false) out.push("the evidence doesn't match the question's wording, unit or period");
   if (!research.family_friendly) out.push("not family friendly");
-  if (!valuesMatch(p.answer, research.value_in_source)) out.push("the source's number doesn't match the answer");
+  if (source?.status === "excerpt_not_found") out.push("the quote isn't on the source page");
+  if (source?.status === "number_not_in_excerpt" && (research.combine ?? "none") === "none") out.push("the quote doesn't contain the answer");
+  if (!valuesMatch(p.answer, research.value_in_source, p.scoring_type === "year")) out.push("the source's number doesn't match the answer");
   if (!research.source_url || !research.source_title || !research.excerpt) out.push("no source link, title and quote were recorded");
-  for (const w of wordingChecks(proposalToDraft(p, research))) out.push(w.message);
+  const draft = proposalToDraft(p, research);
+  for (const w of wordingChecks(draft)) out.push(w.message);
+  if (hasRelativeTime(draft.prompt)) out.push("the question uses a relative time that will go stale");
   for (const a of arithmeticProblems(p, research)) out.push(`math check: ${a}`);
   return out;
 }
@@ -589,8 +600,8 @@ export function crossCheckAgrees(p: Proposal, independent: number | null): boole
 }
 
 /** Runs the double-check (counts against the limits). Returns null when approved, else the reason it wasn't. */
-async function relaxedCheck(job: JobRow, c: CandidateRow, research: Research, s: AppSettings, provider: AiProvider): Promise<string | null> {
-  const blockers = relaxedBlockers(c.proposal, research);
+async function relaxedCheck(job: JobRow, c: CandidateRow, research: Research, source: SourceCheck, s: AppSettings, provider: AiProvider): Promise<string | null> {
+  const blockers = relaxedBlockers(c.proposal, research, source);
   if (blockers.length) return `Relaxed auto-approve skipped: ${blockers.join("; ")}.`;
   if (!provider.crossCheck) return "Relaxed auto-approve skipped: the AI double-check isn't available.";
   const db = await getDb();
@@ -608,6 +619,35 @@ async function relaxedCheck(job: JobRow, c: CandidateRow, research: Research, s:
   }
 }
 
+/**
+ * Existing questions this proposal may repeat, best match first. Rejected
+ * questions count: an idea the admin turned down shouldn't come back by itself
+ * (they can still reopen it or write it by hand). A question made from this
+ * same candidate doesn't, so re-verifying works.
+ */
+async function duplicateHits(sql: Sql, jobId: string, candidateId: string, p: Proposal): Promise<{ prompt: string; score: number }[]> {
+  const existing = await sql.query<{ prompt: string; answer: number; subject_key: string; normalized_prompt: string }>(
+    "select prompt, answer, subject_key, normalized_prompt from questions where candidate_id is distinct from $1::uuid",
+    [candidateId],
+  );
+  const siblings = await sql.query<{ prompt: string }>(
+    "select proposal->>'prompt' as prompt from generation_candidates where job_id = $1 and id <> $2 and status in ('accepted','held')",
+    [jobId, candidateId],
+  );
+  const norm = normalizePrompt(p.prompt);
+  const subj = normalizeSubject(p.subject);
+  const exact = existing.find(
+    (e) =>
+      e.normalized_prompt === norm ||
+      (subj && e.subject_key === subj) ||
+      sameFact({ prompt: p.prompt, subject: p.subject, answer: p.answer }, { prompt: e.prompt, subject: e.subject_key, answer: e.answer }),
+  );
+  return [
+    ...(exact ? [{ prompt: exact.prompt, score: 1 }] : []),
+    ...mostSimilar(p.prompt, [...existing, ...siblings], (e) => e.prompt, 3).map((h) => ({ prompt: h.item.prompt, score: h.score })),
+  ];
+}
+
 async function verifyCandidate(job: JobRow, c: CandidateRow, s: AppSettings, provider: AiProvider): Promise<void> {
   const db = await getDb();
   let p = c.proposal;
@@ -615,20 +655,7 @@ async function verifyCandidate(job: JobRow, c: CandidateRow, s: AppSettings, pro
   await setJob(job.id, { progress_note: `Checking: "${p.prompt.slice(0, 80)}"` });
 
   // Cheap checks first — don't pay for research on something we'd reject anyway.
-  const existing = await db.query<{ id: string; prompt: string; subject_key: string; normalized_prompt: string }>(
-    "select id, prompt, subject_key, normalized_prompt from questions where status in ('draft','review','approved','archived')",
-  );
-  const siblings = await db.query<{ prompt: string }>(
-    "select proposal->>'prompt' as prompt from generation_candidates where job_id = $1 and id <> $2 and status in ('accepted','held')",
-    [job.id, c.id],
-  );
-  const norm = normalizePrompt(p.prompt);
-  const subj = normalizeSubject(p.subject);
-  const exact = existing.find((e) => e.normalized_prompt === norm || (subj && e.subject_key === subj));
-  const dupHits = [
-    ...(exact ? [{ prompt: exact.prompt, score: 1 }] : []),
-    ...mostSimilar(p.prompt, [...existing, ...siblings], (e) => e.prompt, 3).map((h) => ({ prompt: h.item.prompt, score: h.score })),
-  ];
+  const dupHits = await duplicateHits(db, job.id, c.id, p);
   const pre = runContentChecks({ ...proposalToDraft(p), sourceUrl: "https://placeholder.invalid", sourceTitle: "x", sourceExcerpt: "x" });
   const preHard = pre.filter((x) => x.level === "error" && ["family_suitability", "celebrity_wealth", "scoring", "prompt_long", "category", "difficulty"].includes(x.code));
   const preDup = dupHits.find((d) => d.score >= NEAR_DUPLICATE_THRESHOLD);
@@ -668,7 +695,7 @@ async function verifyCandidate(job: JobRow, c: CandidateRow, s: AppSettings, pro
   const d = decide(p, research, source, dupHits);
   if (sourceAnswer !== null) d.reasons.unshift(`Answer set to the source's exact figure (${sourceAnswer}); the writer had proposed ${originalAnswer}.`);
   if (d.status === "held" && s.autoApprove && s.approvalMode === "relaxed") {
-    const why = await relaxedCheck(job, c, research, s, provider);
+    const why = await relaxedCheck(job, c, research, source, s, provider);
     if (why === null) {
       const notes = ["Approved in relaxed mode: research found a supporting source and an independent AI double-check agreed.", ...d.reasons.map((r) => `(Relaxed past: ${r})`)];
       await finishCandidate(job, c, "accepted", notes, d.checks, research, source, "auto_passed", s, true);
@@ -696,6 +723,15 @@ async function finishCandidate(
   const db = await getDb();
   await db.tx(async (sql) => {
     let questionId: string | null = null;
+    if (status !== "rejected") {
+      // Research takes a while: another job may have saved the same fact since the first check.
+      await lockQuestionBank(sql);
+      const dup = (await duplicateHits(sql, job.id, c.id, c.proposal)).find((d) => d.score >= NEAR_DUPLICATE_THRESHOLD);
+      if (dup) {
+        status = "rejected";
+        reasons = [`Duplicate of an existing question: "${dup.prompt}".`, ...reasons];
+      }
+    }
     if (status !== "rejected") {
       const p = c.proposal;
       const draft = proposalToDraft(p, research);

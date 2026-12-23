@@ -45,6 +45,11 @@ const VAGUE_AVERAGE = /\b(average|typical|mean|median)\b/i;
 const HAS_SCOPE = /\b(in (the )?(us|u\.s\.|united states|uk|world|global|america|canada|europe|\d{4})|per (year|day|person|capita)|as of|according to|adult|in \d{4}|during|between)\b/i;
 const RELATIVE_TIME = /\b(currently|right now|today|this year|last year|recently|nowadays|these days)\b/i;
 
+/** "currently", "this year"…: true when written, stale by the time it is played. */
+export function hasRelativeTime(prompt: string): boolean {
+  return RELATIVE_TIME.test(prompt);
+}
+
 /** Types whose answer is worked out from several facts, so the source quote won't contain it. */
 const COMPUTED_TYPES: QuestionType[] = ["years_between", "scale", "everyday_math", "team_stats"];
 
@@ -84,7 +89,7 @@ export function wordingChecks(q: Pick<QuestionDraft, "prompt" | "answer" | "scor
   const type = isQuestionType(q.questionType) && q.questionType !== "other" ? q.questionType : classifyQuestion({ prompt, scoringType: q.scoringType, unit: q.unit, category: q.category });
   if (q.sourceExcerpt && !COMPUTED_TYPES.includes(type)) {
     const nums = numbersIn(q.sourceExcerpt);
-    const close = (n: number) => Math.abs(n - q.answer) <= Math.max(Math.abs(q.answer) * 0.02, 0.005);
+    const close = (n: number) => Math.abs(n - q.answer) <= (q.scoringType === "year" ? 0 : Math.max(Math.abs(q.answer) * 0.02, 0.005));
     if (nums.length && !nums.some(close)) {
       out.push({
         level: "warning",
@@ -130,8 +135,10 @@ export function runContentChecks(q: QuestionDraft): CheckResult[] {
   if (VAGUE_AVERAGE.test(prompt) && !HAS_SCOPE.test(prompt) && !q.referencePeriod) {
     add("warning", "vague_average", "Uses 'average/typical' without a population, place or period.");
   }
-  if (RELATIVE_TIME.test(prompt) && !q.referencePeriod) {
-    add("warning", "relative_time", "Uses a relative time ('currently', 'this year'…) without a reference period.");
+  // A reference period doesn't help: questions wait in the bank for months, and
+  // players only see the period after answering.
+  if (hasRelativeTime(prompt)) {
+    add("warning", "relative_time", "Uses a relative time ('currently', 'this year'…), which goes stale before the question is played. Name the year in the question.");
   }
   if (CELEBRITY_WEALTH.test(prompt)) add("error", "celebrity_wealth", "Net-worth and earnings estimates are not allowed.");
   if (UNSUITABLE.some((r) => r.test(`${prompt} ${q.explanation}`))) add("error", "family_suitability", "Contains a topic that isn't family friendly.");

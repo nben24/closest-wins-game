@@ -6,6 +6,7 @@ import { typeOf } from "@/lib/question-types";
 import { pickDailySet, pickReplacement, type NearbyQuestion, type PoolQuestion } from "@/lib/scheduler";
 import { addDays, challengeNumber, gameDateOf } from "@/lib/time";
 import { now } from "@/lib/server/clock";
+import { lockSchedule } from "@/lib/server/locks";
 import { audit, notifyAdmin } from "@/lib/server/notify";
 
 export interface ChallengeRow {
@@ -20,10 +21,6 @@ export interface ChallengeRow {
 
 export function today(): string {
   return gameDateOf(now());
-}
-
-async function lockDate(sql: Sql, date: string): Promise<void> {
-  await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`challenge:${date}`]);
 }
 
 /**
@@ -66,7 +63,7 @@ export async function scheduleDate(
   date: string,
   opts: { source: ChallengeRow["source"]; actor: string; emergency?: boolean },
 ): Promise<ChallengeRow | null> {
-  await lockDate(sql, date);
+  await lockSchedule(sql);
   const existing = await sql.one<ChallengeRow>("select * from daily_challenges where challenge_date = $1", [date]);
   if (existing) return existing;
   const pool = await eligiblePool(sql);
@@ -103,6 +100,7 @@ export async function scheduleDate(
 export async function replaceRemovedScheduled(actor = "system"): Promise<{ replaced: number; stuck: number }> {
   const db = await getDb();
   return db.tx(async (sql) => {
+    await lockSchedule(sql);
     const slots = await sql.query<{ challenge_id: string; date: string; position: number; question_id: string; difficulty: PoolQuestion["difficulty"] }>(
       `select cq.challenge_id, dc.challenge_date::text as date, cq.position, cq.question_id, q.difficulty
          from challenge_questions cq
@@ -116,7 +114,6 @@ export async function replaceRemovedScheduled(actor = "system"): Promise<{ repla
     let replaced = 0;
     let stuck = 0;
     for (const slot of slots) {
-      await lockDate(sql, slot.date);
       const still = await sql.one<{ question_id: string; status: string }>(
         `select cq.question_id, dc.status from challenge_questions cq join daily_challenges dc on dc.id = cq.challenge_id
           where cq.challenge_id = $1 and cq.position = $2`,
@@ -149,7 +146,7 @@ export async function replaceRemovedScheduled(actor = "system"): Promise<{ repla
       replaced++;
     }
     if (stuck) {
-      await notifyAdmin("replace_stuck", "error", `${stuck} scheduled question(s) were removed but there's no approved question left to replace them. Generate or approve more.`, "replace_stuck", sql);
+      await notifyAdmin("replace_stuck", "error", `${stuck} scheduled question(s) were removed but no approved question can replace them without repeating that day's subjects. Generate or approve more.`, "replace_stuck", sql);
     }
     return { replaced, stuck };
   });
@@ -162,15 +159,17 @@ export async function replaceRemovedScheduled(actor = "system"): Promise<{ repla
  * refuses changes to the snapshot.
  */
 export async function publishChallenge(sql: Sql, challengeId: string, actor: string): Promise<ChallengeRow> {
+  await lockSchedule(sql);
   const ch = await sql.one<ChallengeRow>("select * from daily_challenges where id = $1 for update", [challengeId]);
   if (!ch) throw new Error("challenge not found");
   if (ch.status === "published") return ch;
 
-  const slots = await sql.query<{ position: number; question_id: string; status: string; is_demo: boolean; difficulty: string } & TypedRow>(
-    `select cq.position, cq.question_id, q.status, q.is_demo, q.difficulty, q.prompt, q.category,
+  // "for share" keeps an admin edit from landing between this approval check and the snapshot below.
+  const slots = await sql.query<{ position: number; question_id: string; status: string; is_demo: boolean; difficulty: PoolQuestion["difficulty"]; subjectKey: string } & TypedRow>(
+    `select cq.position, cq.question_id, q.status, q.is_demo, q.difficulty, q.prompt, q.category, q.subject_key as "subjectKey",
             q.scoring_type as "scoringType", q.unit, ${STORED_TYPE_SQL} as "storedType"
        from challenge_questions cq join questions q on q.id = cq.question_id
-      where cq.challenge_id = $1 order by cq.position`,
+      where cq.challenge_id = $1 order by cq.position for share of q`,
     [challengeId],
   );
   const allowDemo = env.allowDemoContent;
@@ -179,31 +178,36 @@ export async function publishChallenge(sql: Sql, challengeId: string, actor: str
     (p) => !slots.some((s) => s.position === p),
   );
   if (bad.length || missingPositions.length) {
-    const pool = await eligiblePool(sql, allowDemo);
+    let pool = await eligiblePool(sql, allowDemo);
     const keep = slots.filter((s) => !bad.includes(s));
     for (const s of bad) {
       await sql.query("delete from challenge_questions where challenge_id = $1 and position = $2", [challengeId, s.position]);
     }
-    const need: { position: number; difficulty: string; old?: string }[] = [
+    const need: { position: number; difficulty: PoolQuestion["difficulty"]; old?: string }[] = [
       ...bad.map((b) => ({ position: b.position, difficulty: b.difficulty, old: b.question_id })),
-      ...missingPositions.map((p) => ({ position: p, difficulty: "medium" })),
+      ...missingPositions.map((p) => ({ position: p, difficulty: "medium" as const })),
     ];
-    const usedIds = new Set(keep.map((k) => k.question_id));
-    const dayTypes = new Set<string>(keep.map((k) => typeOf(k)));
-    const dayCats = new Set(keep.map((k) => k.category));
+    const day: PoolQuestion[] = keep.map((k) => ({ id: k.question_id, prompt: k.prompt, category: k.category, difficulty: k.difficulty, subjectKey: k.subjectKey, type: typeOf(k) }));
+    const nearby = await recentSubjects(sql, ch.challenge_date);
+    let repeats = 0;
     for (const n of need) {
-      // Same difficulty, and a type/category the day doesn't have yet, when possible.
-      const free = pool.filter((q) => !usedIds.has(q.id));
-      const fresh = (q: PoolQuestion) => !dayTypes.has(q.type) && !dayCats.has(q.category);
-      const choice =
-        free.find((q) => q.difficulty === n.difficulty && fresh(q)) ?? free.find((q) => q.difficulty === n.difficulty) ?? free.find(fresh) ?? free[0];
+      let choice: PoolQuestion | null = null;
+      while (pool.length && !choice) {
+        const best = pickReplacement(pool, { difficulty: n.difficulty, day, nearby, date: ch.challenge_date, seed: `${ch.challenge_date}:${n.position}:${n.old ?? ""}` });
+        // Last resort: a day with two similar questions beats no game at all (the admin is told).
+        const pick = best ?? pool.find((q) => q.difficulty === n.difficulty) ?? pool[0];
+        pool = pool.filter((q) => q.id !== pick.id);
+        // Lock it too, and skip it if it stopped being approved since the pool was read.
+        const live = await sql.one<{ status: string }>("select status from questions where id = $1 for share", [pick.id]);
+        if (live?.status !== "approved") continue;
+        choice = pick;
+        if (!best) repeats++;
+      }
       if (!choice) {
         await notifyAdmin("publish_failed", "error", `Could not publish ${ch.challenge_date}: no approved replacement question.`, `publish:${ch.challenge_date}`, sql);
         throw new Error("no replacement available");
       }
-      usedIds.add(choice.id);
-      dayTypes.add(choice.type);
-      dayCats.add(choice.category);
+      day.push(choice);
       await sql.query(
         "insert into challenge_questions (challenge_id, position, question_id, replaced_question_id, replaced_at) values ($1, $2, $3, $4, $5)",
         [challengeId, n.position, choice.id, n.old ?? null, n.old ? now() : null],
@@ -212,7 +216,7 @@ export async function publishChallenge(sql: Sql, challengeId: string, actor: str
     await notifyAdmin(
       "publish_replaced",
       "warning",
-      `${ch.challenge_date}: ${need.length} scheduled question(s) were no longer approved and were replaced from the reserve.`,
+      `${ch.challenge_date}: ${need.length} scheduled question(s) were no longer approved and were replaced from the reserve.${repeats ? ` ${repeats} of them may repeat a subject from the same day: the reserve had nothing else.` : ""}`,
       undefined,
       sql,
     );
@@ -255,7 +259,7 @@ export async function getPlayableChallenge(date: string): Promise<ChallengeRow |
   if (date !== today()) return null;
 
   return db.tx(async (sql) => {
-    await lockDate(sql, date);
+    await lockSchedule(sql);
     let ch = await sql.one<ChallengeRow>("select * from daily_challenges where challenge_date = $1", [date]);
     if (!ch) {
       ch = await scheduleDate(sql, date, { source: "reserve", actor: "system", emergency: true });

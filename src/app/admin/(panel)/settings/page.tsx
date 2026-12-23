@@ -36,7 +36,7 @@ export default async function SettingsPage() {
                 <legend className="px-1 text-sm font-bold">How strict should automatic approval be?</legend>
                 <label className="flex items-start gap-2 text-sm">
                   <input type="radio" name="approvalMode" value="relaxed" defaultChecked={s.approvalMode === "relaxed"} className="mt-1" />
-                  <span><strong>Relaxed (recommended for hands-off):</strong> approve when the AI&apos;s research found a source that supports the answer <em>and</em> a separate AI double-check, which never sees the answer, lands within the question&apos;s tolerance. Costs about $0.001 extra per question.</span>
+                  <span><strong>Relaxed (recommended for hands-off):</strong> approve when the AI&apos;s research found a source that supports the answer (it may be a page our checker can&apos;t open, but not one that lacks the quote) <em>and</em> a separate AI double-check, which never sees the answer, lands within the question&apos;s tolerance. Costs about $0.001 extra per question.</span>
                 </label>
                 <label className="flex items-start gap-2 text-sm">
                   <input type="radio" name="approvalMode" value="strict" defaultChecked={s.approvalMode === "strict"} className="mt-1" />

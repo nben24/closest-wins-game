@@ -160,7 +160,8 @@ export function orderSet(set: PoolQuestion[]): PoolQuestion[] {
  * Prefers, in order: the same difficulty; a type family and category the rest
  * of the day doesn't have; a type family the surrounding days (±3) didn't use;
  * and never a near-duplicate of the day's other questions or nearby days'.
- * Falls back step by step so a day can always be filled if the pool has anything.
+ * Falls back step by step, but never to a question that repeats one already in
+ * the day: returns null if that's all the pool has.
  */
 export function pickReplacement(
   pool: PoolQuestion[],
@@ -187,5 +188,5 @@ export function pickReplacement(
     const hit = ordered.find((q) => ok(q) && !conflicts(q, opts.day) && !conflicts(q, nearby));
     if (hit) return hit;
   }
-  return ordered.find((q) => !conflicts(q, opts.day)) ?? ordered[0];
+  return ordered.find((q) => !conflicts(q, opts.day)) ?? null;
 }

@@ -19,7 +19,7 @@ export default async function QuestionPage(props: PageProps<"/admin/questions/[i
     "select dc.challenge_date, dc.status, cq.position from challenge_questions cq join daily_challenges dc on dc.id = cq.challenge_id where cq.question_id = $1",
     [id],
   );
-  const dups = await findDuplicates(q.prompt, q.subject_key, q.id);
+  const dups = await findDuplicates(q.prompt, q.subject_key, q.id, db, q.answer);
   const notes = Array.isArray(q.verification_notes) ? q.verification_notes : [];
   const live = used.some((u) => u.status === "published");
 

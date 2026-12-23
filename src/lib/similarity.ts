@@ -58,6 +58,27 @@ export function sameSubject(a: string, b: string): boolean {
   return na === nb || jaccard(new Set(na.split(" ")), new Set(nb.split(" "))) >= 0.6;
 }
 
+export interface Fact {
+  prompt: string;
+  subject: string;
+  answer: number;
+}
+
+/**
+ * Same fact in different words: the answers agree and either the subject keys
+ * match or the prompts overlap noticeably (below the near-duplicate threshold,
+ * which is why the answer has to back it up). Small counts are shared by many
+ * unrelated facts, so for those only the subject counts.
+ */
+export function sameFact(a: Fact, b: Fact): boolean {
+  if (!Number.isFinite(a.answer) || !Number.isFinite(b.answer)) return false;
+  // Whole numbers up to 2100 include calendar years, where 1% would be 20 years.
+  const exact = Number.isInteger(a.answer) && Number.isInteger(b.answer) && Math.max(Math.abs(a.answer), Math.abs(b.answer)) <= 2100;
+  const gap = Math.abs(a.answer - b.answer);
+  if (exact ? gap !== 0 : gap > Math.max(Math.abs(a.answer), Math.abs(b.answer)) * 0.01) return false;
+  return sameSubject(a.subject, b.subject) || (Math.abs(a.answer) > 12 && similarity(a.prompt, b.prompt) >= 0.45);
+}
+
 export interface SimilarHit<T> {
   item: T;
   score: number;

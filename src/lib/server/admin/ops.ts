@@ -4,6 +4,7 @@ import { addDays } from "@/lib/time";
 import { scheduleDate, STORED_TYPE_SQL, today } from "@/lib/server/challenges";
 import { typeOf, type QuestionType } from "@/lib/question-types";
 import { ApiError } from "@/lib/server/errors";
+import { lockSchedule } from "@/lib/server/locks";
 import { audit } from "@/lib/server/notify";
 
 export interface UpcomingChallenge {
@@ -72,6 +73,7 @@ export async function unscheduleDay(challengeId: string, actor: string): Promise
 export async function rebuildUpcoming(actor: string): Promise<{ dates: string[] }> {
   const db = await getDb();
   return db.tx(async (sql) => {
+    await lockSchedule(sql);
     const days = await sql.query<{ id: string; challenge_date: string }>(
       "select id, challenge_date from daily_challenges where status = 'scheduled' and challenge_date > $1 order by challenge_date for update",
       [today()],
@@ -93,6 +95,7 @@ export async function rebuildUpcoming(actor: string): Promise<{ dates: string[] 
 export async function swapQuestion(challengeId: string, position: number, questionId: string, actor: string): Promise<void> {
   const db = await getDb();
   await db.tx(async (sql) => {
+    await lockSchedule(sql);
     const c = await sql.one<{ status: string }>("select status from daily_challenges where id = $1 for update", [challengeId]);
     if (!c) throw new ApiError(404, "not_found", "Not found.");
     if (c.status === "published") throw new ApiError(400, "published", "Published challenges are immutable.");
