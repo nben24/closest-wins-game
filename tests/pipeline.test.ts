@@ -41,6 +41,9 @@ class FakeProvider implements AiProvider {
     const out = this.proposals.splice(0, input.count);
     return { proposals: out, usage: [usage("propose")] };
   }
+  async finalReview(p: Proposal) {
+    return { review: { ok: true, problem: "", explanation: p.explanation }, usage: [usage("final_review")] };
+  }
   async research(p: Proposal) {
     this.researchCalls++;
     return { research: this.researchFor(p), usage: [usage("research")] };

@@ -22,7 +22,7 @@ export function ActionForm({
     <form action={formAction} className={className}>
       {children}
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button className={`${submitClass} min-h-10 text-base`} disabled={pending}>
+        <button className={`${submitClass} `} disabled={pending}>
           {pending ? "Working…" : submitLabel}
         </button>
         {state.error && <p role="alert" className="text-sm font-semibold text-coral">{state.error}</p>}

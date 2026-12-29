@@ -7,7 +7,10 @@ export interface AppSettings {
   autoSchedule: boolean;
   /** strict: the source page must confirm the number. relaxed: AI-found source + independent AI double-check agree. */
   approvalMode: "strict" | "relaxed";
+  /** Refill when fewer than this many days of approved questions are left. */
   inventoryThresholdDays: number;
+  /** Days of questions one automatic refill adds. */
+  refillDays: number;
   scheduleAheadDays: number;
   maxQuestionsPerJob: number;
   monthlyQuestionLimit: number;
@@ -28,6 +31,7 @@ export async function getSettings(): Promise<AppSettings> {
     autoSchedule: r!.auto_schedule as boolean,
     approvalMode: r!.approval_mode === "relaxed" ? "relaxed" : "strict",
     inventoryThresholdDays: r!.inventory_threshold_days as number,
+    refillDays: r!.refill_days as number,
     scheduleAheadDays: r!.schedule_ahead_days as number,
     maxQuestionsPerJob: r!.max_questions_per_job as number,
     monthlyQuestionLimit: r!.monthly_question_limit as number,
@@ -47,6 +51,7 @@ export async function updateSettings(patch: Partial<Omit<AppSettings, "updatedAt
     autoSchedule: "auto_schedule",
     approvalMode: "approval_mode",
     inventoryThresholdDays: "inventory_threshold_days",
+    refillDays: "refill_days",
     scheduleAheadDays: "schedule_ahead_days",
     maxQuestionsPerJob: "max_questions_per_job",
     monthlyQuestionLimit: "monthly_question_limit",

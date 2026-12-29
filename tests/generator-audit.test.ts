@@ -37,6 +37,9 @@ class Fake implements AiProvider {
     this.avoid.push(input.avoidSubjects);
     return { proposals: this.proposals.splice(0, input.count), usage: [usage("propose")] };
   }
+  async finalReview(p: Proposal) {
+    return { review: { ok: true, problem: "", explanation: p.explanation }, usage: [usage("final_review")] };
+  }
   async research(p: Proposal) {
     return { research: await this.onResearch(p), usage: [usage("research")] };
   }

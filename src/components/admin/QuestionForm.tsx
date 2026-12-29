@@ -97,7 +97,7 @@ export function QuestionForm({ initial = EMPTY_QUESTION, readOnly = false }: { i
 
   return (
     <form action={formAction} className="grid gap-6 lg:grid-cols-[1fr_380px]">
-      <fieldset disabled={readOnly} className="space-y-4">
+      <fieldset disabled={readOnly} className="space-y-4 self-start rounded-xl border border-line bg-card p-4 sm:p-5">
         {v.id && <input type="hidden" name="id" value={v.id} />}
         {field(
           `Prompt (${v.prompt.length} chars)`,
@@ -165,23 +165,23 @@ export function QuestionForm({ initial = EMPTY_QUESTION, readOnly = false }: { i
         </div>
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-3">
-            <button className="btn-ink min-h-10 text-base" disabled={pending}>{pending ? "Saving…" : v.id ? "Save changes" : "Add to review queue"}</button>
+            <button className="btn-primary" disabled={pending}>{pending ? "Saving…" : v.id ? "Save changes" : "Add to review queue"}</button>
             {state.error && <p role="alert" className="text-sm font-semibold text-coral">{state.error}</p>}
           </div>
         )}
       </fieldset>
 
       <aside className="space-y-4">
-        <div className="rounded-2xl border border-line bg-card p-4">
-          <p className="text-xs font-bold text-ink-soft uppercase">Player preview</p>
+        <div className="rounded-xl border border-line bg-card p-4 sm:p-5">
+          <p className="text-sm font-bold">Player preview</p>
           <p className="mt-1 text-sm text-ink-soft">{categoryLabel(v.category)} · {v.difficulty}</p>
-          <p className="mt-2 font-display text-xl leading-tight font-extrabold">{v.prompt || "Your question…"}</p>
+          <p className="mt-2 font-display text-xl leading-tight font-bold">{v.prompt || "Your question…"}</p>
           <p className="mt-2 text-sm text-ink-soft">
             Answer in: <strong>{v.unit || "(no unit)"}</strong> · {formatHint(v.scoringType, v.allowDecimal, v.allowNegative)}
           </p>
         </div>
-        <div className="rounded-2xl border border-line bg-card p-4">
-          <p className="text-xs font-bold text-ink-soft uppercase">Scoring preview</p>
+        <div className="rounded-xl border border-line bg-card p-4 sm:p-5">
+          <p className="text-sm font-bold">Scoring preview</p>
           {valid ? (
             <table className="mt-2 w-full text-sm">
               <thead>
@@ -200,8 +200,8 @@ export function QuestionForm({ initial = EMPTY_QUESTION, readOnly = false }: { i
             <p className="mt-2 text-sm text-ink-soft">Enter an answer and tolerance.</p>
           )}
         </div>
-        <div className="rounded-2xl border border-line bg-card p-4">
-          <p className="text-xs font-bold text-ink-soft uppercase">Automated checks</p>
+        <div className="rounded-xl border border-line bg-card p-4 sm:p-5">
+          <p className="text-sm font-bold">Automated checks</p>
           <ul className="mt-2 space-y-1 text-sm">
             {checks.length === 0 && <li className="text-mint">No problems found.</li>}
             {checks.map((c, i) => (

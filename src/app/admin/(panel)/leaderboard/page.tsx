@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Avatar } from "@/components/Avatar";
-import { Panel } from "@/components/admin/ui";
+import { btnSm, PageHeader, Panel } from "@/components/admin/ui";
 import { formatPoints } from "@/lib/format";
 import { addDays, formatGameDate, isGameDate } from "@/lib/time";
 import { allTimeStats, dailyBoard, pastWeeks, weeklyBoard, type AllTimeRow, type Board, type BoardRow } from "@/lib/server/leaderboard";
@@ -25,7 +25,7 @@ function Name({ avatarId, name }: { avatarId: string; name: string }) {
 function SortTh({ label, active, href }: { label: string; active: boolean; href: string }) {
   return (
     <th className="text-right">
-      <Link href={href} className={active ? "font-extrabold text-ink underline" : "underline decoration-dotted"} scroll={false}>
+      <Link href={href} className={active ? "font-bold text-ink underline" : "underline decoration-dotted"} scroll={false}>
         {label}
         {active ? " ▼" : ""}
       </Link>
@@ -124,23 +124,23 @@ export default async function AdminLeaderboard(props: PageProps<"/admin/leaderbo
   };
   const prevWeek = addDays(week.weekStart!, -7);
   const nextWeek = addDays(week.weekStart!, 7);
-  const btn = "rounded-lg border border-line px-3 py-1.5 font-semibold";
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-3xl font-extrabold">Leaderboard</h1>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Link className={btn} href={href({ date: addDays(date, -1) })}>‹ Previous day</Link>
+      <PageHeader
+        title="Leaderboard"
+        actions={
+          <>
+          <Link className={btnSm} href={href({ date: addDays(date, -1) })}>‹ Previous day</Link>
           <span className="font-semibold">{formatGameDate(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</span>
-          {date < t && <Link className={btn} href={href({ date: addDays(date, 1) })}>Next day ›</Link>}
-          {date !== t && <Link className="underline" href={href({ date: "" })}>Today</Link>}
-        </div>
-      </div>
-      <p className="text-sm text-ink-soft">
+          {date < t && <Link className={btnSm} href={href({ date: addDays(date, 1) })}>Next day ›</Link>}
+          {date !== t && <Link className="font-semibold underline" href={href({ date: "" })}>Today</Link>}
+          </>
+        }
+      >
         Same rankings players see: finished games only, ties share a rank, weekly = best 5 days (Monday–Sunday, New York time). Avg/day averages every day
         played. Click a column to sort; the rank column keeps the official order.
-      </p>
+      </PageHeader>
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title={`Day · ${day.totalPlayers} finished`}>
           <DayTable board={day} />
@@ -149,8 +149,8 @@ export default async function AdminLeaderboard(props: PageProps<"/admin/leaderbo
           title={`Week of ${formatGameDate(week.weekStart!)} · ${week.totalPlayers} players${week.final ? " · Final" : ""}`}
           actions={
             <span className="flex gap-2 text-sm">
-              <Link className={btn} href={href({ date: prevWeek })}>‹ Week</Link>
-              {nextWeek <= t && <Link className={btn} href={href({ date: nextWeek })}>Week ›</Link>}
+              <Link className={btnSm} href={href({ date: prevWeek })}>‹ Week</Link>
+              {nextWeek <= t && <Link className={btnSm} href={href({ date: nextWeek })}>Week ›</Link>}
             </span>
           }
         >

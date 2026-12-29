@@ -29,7 +29,7 @@ export function JobPoller({ jobId }: { jobId: string }) {
   }, [jobId, router]);
   return working ? (
     <span className="flex items-center gap-2 text-sm text-ink-soft" role="status">
-      <span className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-coral motion-reduce:animate-none" aria-hidden="true" /> Working…
+      <span className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-primary motion-reduce:animate-none" aria-hidden="true" /> Working…
     </span>
   ) : null;
 }

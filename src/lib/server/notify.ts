@@ -18,6 +18,12 @@ export async function notifyAdmin(
   );
 }
 
+/** Close open notifications of a kind once the problem is over (so it can alert again next time). */
+export async function resolveNotifications(kind: string): Promise<void> {
+  const db = await getDb();
+  await db.query("update admin_notifications set resolved_at = now() where kind = $1 and resolved_at is null", [kind]);
+}
+
 export async function audit(
   actor: string,
   action: string,

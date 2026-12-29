@@ -83,9 +83,17 @@ Admin status is checked on the server for every admin page, action and API route
    Do **not** set `LOCAL_ADMIN_PASSWORD` or `ALLOW_DEMO_CONTENT=true` in production.
 3. Deploy. Production deploys apply pending migrations automatically (`vercel.json` → `npm run vercel-build`); preview deploys don't touch the database schema. Local mode refuses to run on Vercel, so a missing variable fails loudly instead of silently using an ephemeral database.
 
-**Scheduled job.** `vercel.json` runs `GET /api/cron/daily` at 05:15 UTC (just after midnight in New York). It publishes today's challenge, fills the schedule (if auto-schedule is on), raises low-inventory warnings, starts a replenishment job (if auto-generate is on), and advances generation jobs within a ~4-minute budget. Vercel sends `Authorization: Bearer $CRON_SECRET`. This works on the Hobby plan (one run per day).
+**Scheduled job.** `vercel.json` runs `GET /api/cron/daily` at 05:15 UTC (just after midnight in New York). It publishes today's challenge, fills the schedule (if auto-schedule is on), raises low-inventory warnings, starts a batch if one is needed (if auto-generate is on: when fewer than 4 days are left, 7 more days are generated; both adjustable. If no new question has arrived for 2 days, it tops the bank up to those 11 days, and does nothing if the bank is already full), and advances generation jobs within a ~4-minute budget. Vercel sends `Authorization: Bearer $CRON_SECRET`. This works on the Hobby plan (one run per day).
 
-Optional: to finish generation jobs faster without keeping the admin page open, call `GET /api/cron/jobs` with the same header from any external scheduler (e.g. every 10 minutes).
+**Background worker (recommended with auto-generate).** The nightly run alone only has time for a handful of questions. `GET /api/cron/jobs` (same header) starts a batch when one is needed, retries failed ones, continues jobs, schedules finished batches and sends alert emails; have Supabase's scheduler call it every 10 minutes (docs/SETUP.md, Step 8). Jobs that run out of AI credits or hit a monthly limit pause, alert the admin, and continue by themselves.
+
+**Alert emails.** With `RESEND_API_KEY` set and an address saved in Admin → Settings (or `ADMIN_ALERT_EMAIL` as the fallback), dashboard alerts that need attention are also emailed (`src/lib/server/email.ts`), whether or not autopilot is on. A batch you started is emailed about as soon as it finishes or stops; everything else goes out with the background worker, or once a night without it.
+
+Each email is saved before it's sent and retried for 7 days, using the same Resend idempotency key. What can still go wrong:
+- *Twice:* Resend forgets a key after 24 hours. If its answer was lost and the retry comes later than that (likely with only the nightly run), or the recipient, sender address or game name changed in between, the email can arrive twice.
+- *To the old address:* the recipient is read right before sending, but a request already on its way to Resend can't be called back. If you change the address in that moment, that one email can still reach the old one.
+- *Not at all:* Resend accepted it but it bounced or went to spam; sending failed for 7 days; or the alert was dismissed or resolved before it went out. Alerts stay on the dashboard until dismissed or resolved.
+- *No second email:* a problem that's still open on the dashboard isn't emailed again, so dismiss alerts once they're handled.
 
 ---
 
@@ -96,7 +104,7 @@ Optional: to finish generation jobs faster without keeping the admin page open, 
 3. Admin → **Generate**: request 20 questions across all categories. Keep the job page open — it processes the job in bounded steps and shows each candidate, its source, the verbatim excerpt, and why it was accepted, held or rejected. Repeat until you have ~150–180 accepted/held candidates (30 days × 5, plus a reserve).
 4. Admin → **Questions → status: review**: open each question, click the source, check the number/unit/period, run the independent source check if needed, then approve (individually, or select several and bulk-approve).
 5. Admin → **Schedule → Fill empty days** (30 days). Review the sets; swap questions or unschedule days as needed. A day's set is snapshotted and locked when it's published (first player of the day or the daily cron).
-6. Once you trust it, consider turning on **auto-schedule** and **auto-generate** (threshold: 14 days). Auto-approve is available but off by default.
+6. For hands-off running, Admin → **Settings** → **Turn autopilot on** switches on generating, approving and scheduling together (off by default; the spending limits don't change). Questions then go live without anyone reading them. Each step can also be switched on separately.
 
 If inventory runs out, today's set is assembled from the approved reserve and you are notified. Unapproved or demo content is never used in production.
 
@@ -140,7 +148,11 @@ Provider: Anthropic Claude via the official SDK. Default model `claude-haiku-5-5
 2. **Local checks** (free) — prompt length (4-second read), scoring validity, family suitability, banned topics (e.g. net worth), undefined "average", relative time ("currently", "this year"), exact/near duplicates and rewordings with the same answer. Archived and rejected questions count as duplicates too, and the duplicate check runs again when the question is saved. Failures are rejected before any research spending.
 3. **Research** — fetch-first: the proposer suggests a source URL, the research step fetches it (web fetch has no per-use fee) and only falls back to web search (max 2, $0.01 each) if the page doesn't hold up; the model must return the source URL, a verbatim excerpt, the value it found, the unit and period, and judge ambiguity and conflicts. Fetched pages are treated as untrusted data (explicitly instructed; output is schema-validated; decisions are made in code).
 4. **Independent check** — the server fetches the cited page itself (public http(s) only, SSRF-guarded, size/time-limited) and requires the excerpt to be on the page *and* to contain the answer number. A second model agreeing is never sufficient.
-5. **Decide** — *accepted* → review queue (or approved if auto-approve is on and every check passed); *held* (unsupported, contradicted, conflicting, inaccessible, ambiguous, low-quality domain, wording mismatch) → review queue with reasons; *rejected* (unsafe, invalid, duplicate) → kept with reasons. You can re-verify, regenerate, or turn a rejected idea into an editable draft.
+5. **Correct** — if the cited page clearly gives a different number than the proposed answer, the page's number is used, but only when a separate blind check of the page agrees.
+6. **Final check** — before anything is approved automatically, one more model call reads the finished question, answer and explanation together. It can hold the question or fix the explanation.
+7. **Decide** — *accepted* → review queue (or approved if auto-approve is on and every check passed); *held* (unsupported, contradicted, conflicting, inaccessible, ambiguous, low-quality domain, wording mismatch) → review queue with reasons; *rejected* (unsafe, invalid, duplicate) → kept with reasons. You can re-verify, regenerate, or turn a rejected idea into an editable draft.
+
+Up to 4 candidates are checked at once. Before every AI request, the most it should cost is set aside in the usage log (`src/lib/server/ai/budget.ts`) and replaced by the real usage afterwards. Requests running side by side, in other batches or in a batch just cancelled therefore can't spend the same money, and generation stops a little before the limit rather than after it. A request that times out or dies with the server stays counted at its maximum, because it may have been billed. These are estimates from list prices: the size of web search results isn't known in advance, so set a spend limit in the Anthropic Console as the hard stop.
 
 Jobs are durable rows advanced in bounded steps under a lease, so they survive timeouts and can be resumed by the admin page, the request that created them (`after()`), or cron.
 
@@ -158,7 +170,7 @@ Jobs are durable rows advanced in bounded steps under a lease, so they survive t
 
 | Service | What costs money | Controls |
 |---|---|---|
-| Anthropic API | Tokens + web searches during question generation only (never during gameplay) | No key = no calls. Monthly **estimated** cost cap (default **$3**, jobs pause when reached), monthly proposal cap, per-job question/API-call caps, proposals capped at 2× target, bounded retries. Also set a hard spend limit in the Anthropic console. |
+| Anthropic API | Tokens + web searches during question generation only (never during gameplay) | No key = no calls. Monthly **estimated** cost cap (default **$5**, jobs pause when reached), monthly proposal cap, per-job question/API-call caps, proposals capped at 2× target, bounded retries. Also set a hard spend limit in the Anthropic console. |
 | Supabase | Free tier covers family/friends scale (note: free projects pause after ~1 week without activity) | Monitor in the dashboard. |
 | Vercel | Hobby (free) tier: one cron per day, enough here | — |
 

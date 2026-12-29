@@ -55,6 +55,16 @@ export type Research = z.infer<typeof ResearchSchema>;
 /** Independent double-check answer (no web, no sight of the proposed answer). */
 export const CrossCheckSchema = z.object({ answer: z.number().nullable() });
 
+/** Last look before a question goes live without a human reading it. */
+export const FinalReviewSchema = z.object({
+  ok: z.boolean(),
+  /** One sentence for the admin when ok is false; otherwise empty. */
+  problem: z.string(),
+  /** The reveal text to show players: the original, or a corrected one. */
+  explanation: z.string(),
+});
+export type FinalReview = z.infer<typeof FinalReviewSchema>;
+
 /**
  * Convert a Zod schema into the strict JSON Schema subset accepted by
  * structured outputs: every object closed (additionalProperties: false), all

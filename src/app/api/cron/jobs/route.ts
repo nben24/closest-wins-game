@@ -1,12 +1,23 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { route } from "@/lib/server/errors";
 import { requireCron } from "@/lib/server/cron-auth";
 import { runJobWorker } from "@/lib/server/automation";
 
 export const maxDuration = 300;
 
-/** Optional: call more often (e.g. from an external scheduler) to finish generation jobs faster. */
+/**
+ * Called every ~10 minutes by Supabase's scheduler (docs/SETUP.md, Step 8).
+ * Answers right away and works afterwards, because the scheduler hangs up
+ * after a few seconds. A lease keeps overlapping runs off the same job.
+ */
 export const GET = route(async (req: Request) => {
   requireCron(req);
-  return NextResponse.json({ ok: true, advanced: await runJobWorker(240_000) });
+  after(async () => {
+    try {
+      await runJobWorker(240_000);
+    } catch (e) {
+      console.error("[cron] job worker failed:", e instanceof Error ? e.message : "unknown error");
+    }
+  });
+  return NextResponse.json({ ok: true, started: true }, { status: 202 });
 });

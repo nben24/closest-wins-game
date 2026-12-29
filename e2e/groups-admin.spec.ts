@@ -68,6 +68,14 @@ test("the admin can add a question manually; non-admins are refused", async ({ p
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText(/^Approved \d{4}-\d{2}-\d{2} by admin:local/)).toBeVisible();
 
+  await page.goto("/admin/settings");
+  await page.getByLabel("Send alerts to").fill("owner@example.com");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Send alerts to")).toHaveValue("owner@example.com");
+  await expect(page.getByText(/Emails are off until/)).toBeVisible(); // no key in tests, so nothing can be sent
+
   await page.goto("/admin/generate");
   await expect(page.getByText("AI generation is unavailable.")).toBeVisible();
 });

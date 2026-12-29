@@ -67,6 +67,7 @@ function numbersIn(text: string): number[] {
 
 /**
  * Wording traps a fact-check can miss because the number itself is right:
+ *  - the prompt gives the answer away;
  *  - the prompt says "in a season" but the answer is one specific season
  *    (named only in the reference period, which players see only after answering);
  *  - the source quote has numbers, but none of them is the answer.
@@ -75,6 +76,9 @@ export function wordingChecks(q: Pick<QuestionDraft, "prompt" | "answer" | "scor
   const out: CheckResult[] = [];
   const prompt = String(q.prompt ?? "").trim();
   if (!prompt || !Number.isFinite(q.answer)) return out;
+  if (numbersIn(prompt).includes(q.answer)) {
+    out.push({ level: "warning", code: "answer_in_prompt", message: `The question itself contains the answer (${q.answer}).` });
+  }
   const generic = prompt.match(GENERIC_INSTANCE);
   if (generic && !NAMES_INSTANCE.test(prompt) && q.referencePeriod) {
     const years = (q.referencePeriod.match(/\b(1[5-9]\d\d|20\d\d)\b/g) ?? []).filter((y) => !prompt.includes(y));

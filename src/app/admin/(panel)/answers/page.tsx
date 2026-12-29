@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Avatar } from "@/components/Avatar";
 import { ScoreBadge } from "@/components/ScoreBadge";
-import { Badge, Panel } from "@/components/admin/ui";
+import { Badge, btnSm, PageHeader, Panel, tabCls } from "@/components/admin/ui";
 import { categoryLabel } from "@/lib/labels";
 import { describeMiss, formatPoints, formatValue } from "@/lib/format";
 import { addDays, formatGameDate, isGameDate } from "@/lib/time";
@@ -19,7 +19,7 @@ function Who({ p }: { p: AnswerPlayer }) {
     <span className="flex items-center gap-2">
       <Avatar id={p.avatarId} size="sm" label="" />
       <span>{p.name}</span>
-      {p.status !== "completed" && <Badge tone="bg-sun-soft">in progress</Badge>}
+      {p.status !== "completed" && <Badge tone="warning">in progress</Badge>}
     </span>
   );
 }
@@ -61,7 +61,7 @@ function FeedbackBlock({ fb, challengeId, position }: { fb: QuestionFeedbackSumm
         <form action={resolveReportsAction} className="mt-2">
           <input type="hidden" name="challengeId" value={challengeId} />
           <input type="hidden" name="position" value={position} />
-          <button className="rounded-lg border border-line px-3 py-1 font-semibold">Mark reports handled</button>
+          <button className={btnSm}>Mark reports handled</button>
         </form>
       )}
     </div>
@@ -102,8 +102,8 @@ function QuestionPanel({ q, players, fb, challengeId }: { q: AnswerQuestion; pla
           <h2 className="mt-1 text-lg font-bold">{q.prompt}</h2>
         </div>
         <div className="rounded-xl bg-ink px-4 py-2 text-right text-paper">
-          <p className="text-xs font-bold uppercase opacity-80">Answer</p>
-          <p className="font-display text-2xl font-extrabold tabular-nums">
+          <p className="text-xs font-bold opacity-80">Answer</p>
+          <p className="font-display text-2xl font-bold tabular-nums">
             {formatValue(q.answer, q.scoringType)}
             {unit}
           </p>
@@ -215,24 +215,23 @@ export default async function AdminAnswers(props: PageProps<"/admin/answers">) {
     const str = s.toString();
     return str ? `?${str}` : "?";
   };
-  const btn = "rounded-lg border border-line px-3 py-1.5 font-semibold";
-  const tab = (v: string) => `rounded-lg px-3 py-1.5 font-semibold ${view === v ? "bg-ink text-paper" : "border border-line"}`;
   const finished = data.players.filter((p) => p.status === "completed").length;
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-3xl font-extrabold">Answers</h1>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Link className={btn} href={q({ date: addDays(date, -1) })}>‹ Previous day</Link>
+      <PageHeader
+        title="Answers"
+        actions={
+          <>
+          <Link className={btnSm} href={q({ date: addDays(date, -1) })}>‹ Previous day</Link>
           <span className="font-semibold">{formatGameDate(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</span>
-          {date < t && <Link className={btn} href={q({ date: addDays(date, 1) })}>Next day ›</Link>}
-          {date !== t && <Link className="underline" href={q({ date: "" })}>Today</Link>}
-        </div>
-      </div>
-      <p className="text-sm text-ink-soft">
-        Every player&apos;s guess for each question. Admin only — players never see this. Time = seconds from the answer window opening to locking in.
-      </p>
+          {date < t && <Link className={btnSm} href={q({ date: addDays(date, 1) })}>Next day ›</Link>}
+          {date !== t && <Link className="font-semibold underline" href={q({ date: "" })}>Today</Link>}
+          </>
+        }
+      >
+        Every player&apos;s guess for each question. Only admins see this. Time is how long after the answer window opened they locked in.
+      </PageHeader>
 
       {!data.challenge ? (
         <Panel><p className="text-ink-soft">No challenge was published for this day.</p></Panel>
@@ -243,8 +242,8 @@ export default async function AdminAnswers(props: PageProps<"/admin/answers">) {
               Challenge #{data.challenge.number} · {finished} finished{data.players.length > finished ? ` · ${data.players.length - finished} in progress` : ""}
             </p>
             <span className="ml-auto flex gap-2 text-sm">
-              <Link className={tab("question")} href={q({ view: "" })}>By question</Link>
-              <Link className={tab("player")} href={q({ view: "player" })}>By player</Link>
+              <Link className={tabCls(view === "question")} href={q({ view: "" })}>By question</Link>
+              <Link className={tabCls(view === "player")} href={q({ view: "player" })}>By player</Link>
             </span>
           </div>
           {data.players.length === 0 ? (

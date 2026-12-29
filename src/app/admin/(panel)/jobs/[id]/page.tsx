@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { candidateAction, jobControlAction } from "@/app/admin/actions";
 import { JobPoller } from "@/components/admin/JobPoller";
-import { Badge, Panel } from "@/components/admin/ui";
-import { getJob } from "@/lib/server/ai/pipeline";
+import { Badge, btnSm, PageHeader, Panel } from "@/components/admin/ui";
+import { getSettings } from "@/lib/server/admin/settings";
+import { getJob, goodCount } from "@/lib/server/ai/pipeline";
 import { batchId, formatGameTime } from "@/lib/time";
 
 export default async function JobPage(props: PageProps<"/admin/jobs/[id]">) {
@@ -13,34 +14,42 @@ export default async function JobPage(props: PageProps<"/admin/jobs/[id]">) {
   if (!data) notFound();
   const { job, candidates } = data;
   const active = job.status === "queued" || job.status === "running";
+  const good = goodCount(job, await getSettings());
   return (
     <div className="space-y-5">
-      <Link href="/admin/generate" className="text-sm underline">‹ Generate</Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="font-display text-2xl font-extrabold">Batch <span className="font-mono">{batchId(job.id)}</span></h1>
-        <span className="text-sm text-ink-soft">created {formatGameTime(job.created_at)} ET</span>
-        <Link className="text-sm underline" href={`/admin/questions?batch=${job.id}`}>See this batch&apos;s questions ›</Link>
-        <Badge>{job.status}</Badge>
-        {active && <JobPoller jobId={job.id} />}
-      </div>
+      <PageHeader
+        title={<>Batch <span className="font-mono">{batchId(job.id)}</span></>}
+        back={{ href: "/admin/generate", label: "Generate" }}
+        actions={<Link className={btnSm} href={`/admin/questions?batch=${job.id}`}>See its questions</Link>}
+      >
+        Started {formatGameTime(job.created_at)} ET {job.trigger === "auto" ? "automatically" : "by you"}
+      </PageHeader>
       <Panel>
-        <p className="text-sm">
-          Target {job.target_count} · proposed {job.proposed_count} · <strong className="text-mint">accepted {job.accepted_count}</strong> · held {job.held_count} · rejected{" "}
-          {job.rejected_count} · {job.api_calls} API calls · {job.web_searches} searches · {(Number(job.input_tokens) / 1000).toFixed(0)}k in /{" "}
-          {(Number(job.output_tokens) / 1000).toFixed(0)}k out tokens · <strong>~${Number(job.estimated_cost_usd).toFixed(2)} estimated</strong>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-lg font-bold tabular-nums">{good} of {job.target_count} ready</p>
+          <Badge>{job.status}</Badge>
+          {active && <JobPoller jobId={job.id} />}
+          <p className="ml-auto text-sm">About <strong>${Number(job.estimated_cost_usd).toFixed(2)}</strong></p>
+        </div>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-plum-soft"><div className="h-full rounded-full bg-mint transition-[width]" style={{ width: `${Math.min(100, (good / job.target_count) * 100)}%` }} /></div>
+        <p className="mt-3 text-sm">
+          {job.proposed_count} ideas: <strong className="text-mint">{job.accepted_count} accepted</strong>, {job.held_count} set aside, {job.rejected_count} rejected
+        </p>
+        <p className="mt-1 text-xs text-ink-soft">
+          {job.api_calls} AI calls · {job.web_searches} searches · {(Number(job.input_tokens) / 1000).toFixed(0)}k tokens in, {(Number(job.output_tokens) / 1000).toFixed(0)}k out
         </p>
         {job.progress_note && <p className="mt-1 text-sm text-ink-soft">{job.progress_note}</p>}
         {job.error && <p className="mt-1 text-sm font-semibold text-coral">{job.error}</p>}
-        <p className="mt-1 text-xs text-ink-soft">Instructions: {job.params.instructions || "(none)"} · categories: {job.params.categories.join(", ")}</p>
+        <p className="mt-1 text-xs text-ink-soft">{job.params.instructions ? `Instructions: ${job.params.instructions} · ` : ""}Categories: {job.params.categories.join(", ")}</p>
         <div className="mt-3 flex gap-2">
           {(active || job.status === "paused") && (
-            <form action={jobControlAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="op" value="cancel" /><button className="btn-soft min-h-9 px-3 py-1 text-sm">Cancel job</button></form>
+            <form action={jobControlAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="op" value="cancel" /><button className={btnSm}>Cancel batch</button></form>
           )}
           {(job.status === "paused" || job.status === "failed") && (
-            <form action={jobControlAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="op" value="resume" /><button className="btn-ink min-h-9 px-3 py-1 text-sm">Resume</button></form>
+            <form action={jobControlAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="op" value="resume" /><button className="btn-primary">Resume</button></form>
           )}
         </div>
-        {active && <p className="mt-2 text-xs text-ink-soft">Keep this page open to process the job now. Otherwise the daily cron continues it.</p>}
+        {active && <p className="mt-2 text-xs text-ink-soft">This page keeps the batch moving while it&apos;s open. Otherwise the background worker continues it.</p>}
       </Panel>
       <div className="space-y-3">
         {candidates.map((c) => {
@@ -74,7 +83,7 @@ export default async function JobPage(props: PageProps<"/admin/jobs/[id]">) {
                         <form key={op} action={candidateAction}>
                           <input type="hidden" name="id" value={c.id} />
                           <input type="hidden" name="op" value={op} />
-                          <button className="rounded-lg border border-line px-2 py-1 text-xs font-semibold">{label}</button>
+                          <button className="rounded-lg border border-line px-2 py-1 text-xs font-semibold hover:bg-paper">{label}</button>
                         </form>
                       ))}
                     </div>
@@ -84,7 +93,7 @@ export default async function JobPage(props: PageProps<"/admin/jobs/[id]">) {
             </Panel>
           );
         })}
-        {candidates.length === 0 && <p className="text-ink-soft">No candidates yet.</p>}
+        {candidates.length === 0 && <p className="text-ink-soft">No ideas yet.</p>}
       </div>
     </div>
   );

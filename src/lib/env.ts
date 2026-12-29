@@ -43,6 +43,18 @@ export const env = {
   get cronSecret() {
     return clean(process.env.CRON_SECRET);
   },
+  /** Admin alert emails (optional). The key only ever lives here; it is never sent to the browser. */
+  get resendApiKey() {
+    return clean(process.env.RESEND_API_KEY);
+  },
+  /** Used when no address is saved in Admin → Settings. */
+  get adminAlertEmail() {
+    return clean(process.env.ADMIN_ALERT_EMAIL);
+  },
+  /** Resend's shared test sender only delivers to the Resend account's own address. */
+  get alertFromEmail() {
+    return clean(process.env.ALERT_FROM_EMAIL) ?? "onboarding@resend.dev";
+  },
   get localAdminPassword() {
     return clean(process.env.LOCAL_ADMIN_PASSWORD);
   },
@@ -85,6 +97,8 @@ export function configReport(): { name: string; present: boolean; note?: string 
     { name: "DATABASE_URL", present: has("DATABASE_URL"), note: has("DATABASE_URL") ? undefined : has("POSTGRES_URL") ? "using POSTGRES_URL instead" : undefined },
     { name: "CRON_SECRET", present: has("CRON_SECRET") },
     { name: "ANTHROPIC_API_KEY", present: has("ANTHROPIC_API_KEY"), note: `model: ${env.anthropicModel}` },
+    { name: "RESEND_API_KEY", present: has("RESEND_API_KEY"), note: "optional: alert emails" },
+    { name: "ADMIN_ALERT_EMAIL", present: has("ADMIN_ALERT_EMAIL"), note: "optional: used when Settings has no address" },
     { name: "ALLOW_DEMO_CONTENT", present: has("ALLOW_DEMO_CONTENT"), note: `demo questions ${env.allowDemoContent ? "allowed" : "not allowed"}` },
   ];
 }

@@ -9,7 +9,7 @@ export function SignOutButton() {
   return (
     <button
       type="button"
-      className="rounded-lg border border-line px-2 py-1 font-semibold"
+      className="mt-1 font-semibold text-white underline-offset-4 hover:underline"
       onClick={async () => {
         if (supabaseConfigured) await supabaseBrowser()!.auth.signOut();
         await api("/api/admin/logout", { method: "POST", body: {} }).catch(() => {});

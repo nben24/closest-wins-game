@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { approveAction, sourceCheckAction, statusAction } from "@/app/admin/actions";
 import { ActionForm } from "@/components/admin/ActionForm";
 import { QuestionForm } from "@/components/admin/QuestionForm";
-import { Badge, Panel } from "@/components/admin/ui";
+import { Badge, btnSm, PageHeader, Panel } from "@/components/admin/ui";
 import { getDb } from "@/lib/db";
 import { findDuplicates, getQuestion } from "@/lib/server/admin/questions";
 
@@ -25,9 +25,8 @@ export default async function QuestionPage(props: PageProps<"/admin/questions/[i
 
   return (
     <div className="space-y-5">
-      <Link href="/admin/questions" className="text-sm underline">‹ Questions</Link>
+      <PageHeader title="Question" back={{ href: "/admin/questions", label: "Question bank" }} />
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="font-display text-2xl font-extrabold">Question</h1>
         <Badge>{q.status}</Badge>
         <Badge>{q.verification_status}</Badge>
         {q.is_demo ? <Badge tone="demo">demo · not verified</Badge> : <Badge tone="draft">{q.provenance}</Badge>}
@@ -43,7 +42,7 @@ export default async function QuestionPage(props: PageProps<"/admin/questions/[i
         {sp.saved && <span className="text-sm font-semibold text-mint">Saved.</span>}
       </div>
       {live && (
-        <p className="rounded-xl bg-sun-soft p-3 text-sm">
+        <p className="rounded-xl bg-sun-soft px-4 py-3 text-sm">
           This question was used in a published challenge ({used.filter((u) => u.status === "published").map((u) => u.challenge_date).join(", ")}). Edits here never change
           what players saw or how they were scored. To correct a live mistake, <Link className="underline" href="/admin/schedule">void it on the Schedule page</Link> — it then
           counts as 0 for everyone and is excluded from totals.
@@ -89,7 +88,7 @@ export default async function QuestionPage(props: PageProps<"/admin/questions/[i
             )}
             <form action={sourceCheckAction} className="mb-3">
               <input type="hidden" name="id" value={q.id} />
-              <button className="btn-soft min-h-9 px-3 py-1 text-sm">Run independent source check</button>
+              <button className={btnSm}>Run independent source check</button>
               <span className="ml-2 text-xs text-ink-soft">Fetches the page and looks for the excerpt and the number.</span>
             </form>
             {q.status !== "approved" ? (
@@ -108,7 +107,7 @@ export default async function QuestionPage(props: PageProps<"/admin/questions/[i
                 <form key={s} action={statusAction}>
                   <input type="hidden" name="id" value={q.id} />
                   <input type="hidden" name="status" value={s} />
-                  <button className="btn-soft min-h-9 px-3 py-1 text-sm">{s === "review" ? "Back to review" : s === "rejected" ? "Reject" : "Archive"}</button>
+                  <button className={btnSm}>{s === "review" ? "Back to review" : s === "rejected" ? "Reject" : "Archive"}</button>
                 </form>
               ))}
             </div>

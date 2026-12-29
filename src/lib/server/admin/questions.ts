@@ -101,6 +101,13 @@ export async function listQuestions(f: QuestionFilter): Promise<{ rows: (Questio
   return { rows, total };
 }
 
+/** How many questions are in each status. */
+export async function questionCounts(): Promise<Record<string, number>> {
+  const db = await getDb();
+  const rows = await db.query<{ status: string; n: number }>("select status, count(*)::int as n from questions group by status");
+  return Object.fromEntries(rows.map((r) => [r.status, r.n]));
+}
+
 export async function getQuestion(id: string): Promise<QuestionRow | null> {
   const db = await getDb();
   return db.one<QuestionRow>("select * from questions where id = $1", [id]);

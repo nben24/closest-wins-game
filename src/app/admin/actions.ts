@@ -15,6 +15,8 @@ import { fillSchedule, today } from "@/lib/server/challenges";
 import { ApiError } from "@/lib/server/errors";
 import { getDb } from "@/lib/db";
 import { audit } from "@/lib/server/notify";
+import { emailIfStopped } from "@/lib/server/automation";
+import { EmailError, saveAlertRecipient, sendTestEmail } from "@/lib/server/email";
 import { resolveReports } from "@/lib/server/feedback";
 import { checkSource } from "@/lib/server/source-check";
 import { addDays } from "@/lib/time";
@@ -171,7 +173,7 @@ export async function createJobAction(_prev: FormState, f: FormData): Promise<Fo
   }
   // Start working immediately after responding; the job page keeps it moving.
   after(async () => {
-    await advanceJob(id, 50_000).catch(() => {});
+    await emailIfStopped(await advanceJob(id, 50_000).catch(() => null));
   });
   redirect(`/admin/jobs/${id}`);
 }
@@ -254,6 +256,7 @@ const SettingsInput = z.object({
   autoSchedule: z.boolean(),
   approvalMode: z.enum(["strict", "relaxed"]),
   inventoryThresholdDays: z.number().int().min(1).max(180),
+  refillDays: z.number().int().min(1).max(60),
   scheduleAheadDays: z.number().int().min(1).max(60),
   monthlyQuestionLimit: z.number().int().min(0).max(5000),
   monthlyCostLimitUsd: z.number().min(0).max(10000),
@@ -271,6 +274,7 @@ export async function settingsAction(_prev: FormState, f: FormData): Promise<For
       autoSchedule: bool(f, "autoSchedule"),
       approvalMode: f.get("approvalMode") === "relaxed" ? "relaxed" : "strict",
       inventoryThresholdDays: num(f, "inventoryThresholdDays"),
+      refillDays: num(f, "refillDays"),
       scheduleAheadDays: num(f, "scheduleAheadDays"),
       monthlyQuestionLimit: num(f, "monthlyQuestionLimit"),
       monthlyCostLimitUsd: num(f, "monthlyCostLimitUsd"),
@@ -285,6 +289,44 @@ export async function settingsAction(_prev: FormState, f: FormData): Promise<For
   }
   revalidatePath("/admin/settings");
   return { message: "Settings saved." };
+}
+
+/** One switch for the three automation settings. Limits stay as they are. */
+export async function autopilotAction(_prev: FormState, f: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const on = f.get("on") === "true";
+  if (on && !bool(f, "ack")) return { error: "Tick the box first: autopilot publishes questions nobody has read." };
+  try {
+    await updateSettings({ autoGenerate: on, autoApprove: on, autoSchedule: on, ...(on ? { approvalMode: "relaxed" as const } : {}) }, admin.actor);
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  revalidatePath("/admin", "layout");
+  return { message: on ? "Autopilot is on." : "Autopilot is off." };
+}
+
+export async function alertRecipientAction(_prev: FormState, f: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  let source;
+  try {
+    source = (await saveAlertRecipient(str(f, "alertEmail"), admin.actor)).source;
+  } catch (e) {
+    // Database errors can quote the address; only our own messages are shown.
+    return { error: e instanceof ApiError ? e.message : "Couldn't save the address. Try again." };
+  }
+  revalidatePath("/admin", "layout");
+  if (source === "dashboard") return { message: "Saved." };
+  return { message: source === "env" ? "Cleared. Alerts go to the address in ADMIN_ALERT_EMAIL." : "Cleared. Alerts only show on the dashboard." };
+}
+
+export async function testEmailAction(): Promise<FormState> {
+  await requireAdmin();
+  try {
+    await sendTestEmail();
+  } catch (e) {
+    return { error: e instanceof ApiError || e instanceof EmailError ? e.message : "The test email couldn't be sent." };
+  }
+  return { message: "Resend accepted it. Check your inbox (and spam)." };
 }
 
 export async function resolveNotificationAction(f: FormData): Promise<void> {

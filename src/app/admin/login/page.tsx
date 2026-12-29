@@ -33,11 +33,12 @@ export default function AdminLogin() {
     }
   };
 
-  const input = "mt-1 min-h-11 w-full rounded-xl border-2 border-line bg-card px-3 text-base";
+  const input = "mt-1 min-h-11 w-full rounded-lg border border-line bg-card px-3 text-base font-normal";
   return (
-    <main className="mx-auto max-w-sm px-4 py-16">
+    <div className="theme-admin grid place-items-center px-4 py-10">
+    <main className="w-full max-w-sm rounded-2xl border border-line bg-card p-6 shadow-[0_8px_30px_rgb(22_26_58/0.08)] sm:p-8">
       <Wordmark />
-      <h1 className="mt-6 font-display text-2xl font-extrabold">Admin sign in</h1>
+      <h1 className="mt-6 font-display text-2xl font-bold">Admin sign in</h1>
       {!supabaseConfigured && (
         <p className="mt-2 rounded-xl bg-sun-soft p-3 text-sm">
           Local development mode. Use the <code>LOCAL_ADMIN_PASSWORD</code> from <code>.env.local</code>. This login is disabled when Supabase is configured or
@@ -56,9 +57,10 @@ export default function AdminLogin() {
           <input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </label>
         {error && <p role="alert" className="text-sm font-semibold text-coral">{error}</p>}
-        <button className="btn-ink w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        <button className="btn-primary w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
       <p className="mt-6 text-sm text-ink-soft">Signing in here replaces this browser&apos;s guest player session.</p>
     </main>
+    </div>
   );
 }

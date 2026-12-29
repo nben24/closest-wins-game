@@ -2,14 +2,17 @@ import "server-only";
 import crypto from "node:crypto";
 import { getDb, type Sql } from "@/lib/db";
 import { hasRelativeTime, runContentChecks, wordingChecks, type CheckResult, type QuestionDraft } from "@/lib/content-checks";
+import { unitsConflict } from "@/lib/units";
 import { mostSimilar, sameFact, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
 import { getSettings, type AppSettings } from "@/lib/server/admin/settings";
-import { AiError, getAiProvider, type AiProvider, type CallUsage } from "@/lib/server/ai/provider";
+import { apiCallCapFor, monthlyUsage, paidStep } from "@/lib/server/ai/budget";
+import { AiBillingError, AiBudgetStop, AiError, AiRateLimitError, getAiProvider, type AiProvider } from "@/lib/server/ai/provider";
 import { ProposalSchema, type Proposal, type Research } from "@/lib/server/ai/schemas";
 import { now } from "@/lib/server/clock";
+import { maxCheckUsd } from "@/lib/server/ai/pricing";
 import { ApiError } from "@/lib/server/errors";
-import { lockQuestionBank } from "@/lib/server/locks";
-import { audit, notifyAdmin } from "@/lib/server/notify";
+import { lockAiBudget, lockQuestionBank } from "@/lib/server/locks";
+import { audit, notifyAdmin, resolveNotifications } from "@/lib/server/notify";
 import { checkSource, type SourceCheck } from "@/lib/server/source-check";
 import { cleanPlayerPeriod } from "@/lib/format";
 import { fairTolerance } from "@/lib/scoring";
@@ -21,14 +24,14 @@ import { STORED_TYPE_SQL, today } from "@/lib/server/challenges";
 /**
  * Durable, resumable generation jobs.
  *
- * A job is advanced in small, bounded steps (one proposal batch or one
- * candidate verification per step). Any caller — the admin page while open,
+ * A job is advanced in small, bounded steps (one proposal batch, or a few
+ * candidate verifications side by side). Any caller — the admin page while open,
  * the request that created the job (via after()), or the cron endpoint — can
  * advance it. A lease row lock ensures only one worker runs a job at a time,
  * and a crashed worker's lease simply expires. Nothing loops unbounded:
  *   - proposals are capped at 2× the target,
  *   - API calls per job, retries per candidate, monthly questions and the
- *     monthly estimated cost are all checked before every call.
+ *     monthly estimated cost are all checked before every call (budget.ts).
  *
  * Pipeline per candidate:
  *   1. propose (structured output, no tools)
@@ -40,15 +43,15 @@ import { STORED_TYPE_SQL, today } from "@/lib/server/challenges";
  *   5. decide: accepted (→ review queue, or approved if auto-approve is on),
  *      held for review (unsupported / conflicting / inaccessible / ambiguous),
  *      or rejected (unsafe, invalid, duplicate) — always with reasons.
+ *   6. with auto-approve on, a last look at the finished question and its
+ *      reveal text before it goes live unread.
  */
 
-export const MAX_BATCH = 5;
+export const MAX_BATCH = 8;
+/** Fact-checks run side by side. They're the slow part and cost the same either way. */
+export const PARALLEL_CHECKS = 4;
 /** Typo guard only (someone typing 10000). The monthly limits are what really bound generation. */
 export const MAX_JOB_QUANTITY = 1000;
-/** maxApiCallsPerJob is sized for a 50-question batch; bigger batches get proportionally more. */
-export function apiCallCapFor(targetCount: number, setting: number): number {
-  return Math.max(setting, Math.ceil((setting * targetCount) / 50));
-}
 const LEASE_SECONDS = 120;
 
 export interface JobParams {
@@ -74,9 +77,11 @@ export interface JobRow {
   web_searches: number;
   estimated_cost_usd: number;
   progress_note: string | null;
+  pause_reason: string | null;
   error: string | null;
   created_at: Date;
   finished_at: Date | null;
+  lease_owner: string | null;
 }
 
 interface CandidateRow {
@@ -90,6 +95,8 @@ interface CandidateRow {
   normalized_prompt: string;
 }
 
+export { apiCallCapFor, monthlyUsage };
+
 // --- source checker injection (tests) ---------------------------------------
 let sourceChecker: (url: string | null, excerpt: string | null, answer: number) => Promise<SourceCheck> = checkSource;
 export function setSourceCheckerForTests(fn: typeof checkSource | null): void {
@@ -98,49 +105,43 @@ export function setSourceCheckerForTests(fn: typeof checkSource | null): void {
 
 // --- budgets ------------------------------------------------------------------
 
-function monthStart(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+type PauseReason = "credits" | "monthly" | "job_limit";
+interface BudgetProblem {
+  reason: PauseReason;
+  message: string;
 }
 
-export async function monthlyUsage(sql?: Sql): Promise<{ costUsd: number; proposals: number; calls: number }> {
-  const db = sql ?? (await getDb());
-  const since = monthStart(now());
-  const cost = await db.one<{ c: number; n: number }>(
-    "select coalesce(sum(estimated_cost_usd), 0)::float8 as c, count(*)::int as n from ai_usage where created_at >= $1",
-    [since],
-  );
-  const props = await db.one<{ n: number }>("select count(*)::int as n from generation_candidates where created_at >= $1", [since]);
-  return { costUsd: cost!.c, calls: cost!.n, proposals: props!.n };
-}
-
-async function budgetProblem(sql: Sql, job: JobRow, s: AppSettings, plannedProposals = 0): Promise<string | null> {
+async function budgetProblem(sql: Sql, job: JobRow, s: AppSettings, plannedProposals = 0): Promise<BudgetProblem | null> {
   const cap = apiCallCapFor(job.target_count, s.maxApiCallsPerJob);
-  if (job.api_calls >= cap) return `This job reached its limit of ${cap} API calls.`;
+  if (job.api_calls >= cap) return { reason: "job_limit", message: `This job reached its limit of ${cap} API calls.` };
   const m = await monthlyUsage(sql);
-  if (m.costUsd >= s.monthlyCostLimitUsd) return `Monthly estimated AI cost limit reached ($${m.costUsd.toFixed(2)} of $${s.monthlyCostLimitUsd}).`;
-  if (m.proposals + plannedProposals > s.monthlyQuestionLimit) return `Monthly question generation limit reached (${m.proposals} of ${s.monthlyQuestionLimit}).`;
+  if (m.costUsd >= s.monthlyCostLimitUsd) return { reason: "monthly", message: `Monthly estimated AI cost limit reached ($${m.costUsd.toFixed(2)} of $${s.monthlyCostLimitUsd}).` };
+  if (m.proposals + plannedProposals > s.monthlyQuestionLimit) return { reason: "monthly", message: `Monthly question generation limit reached (${m.proposals} of ${s.monthlyQuestionLimit}).` };
   return null;
 }
 
-async function recordUsage(sql: Sql, jobId: string, candidateId: string | null, usage: CallUsage[], error?: string): Promise<void> {
-  for (const u of usage) {
-    await sql.query(
-      `insert into ai_usage (job_id, candidate_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, web_searches, estimated_cost_usd, ok, error)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [jobId, candidateId, u.purpose, u.model, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.webSearches, u.costUsd, !error, error ?? null],
-    );
-  }
-  const sum = usage.reduce(
-    (a, u) => ({ calls: a.calls + 1, i: a.i + u.inputTokens, o: a.o + u.outputTokens, w: a.w + u.webSearches, c: a.c + u.costUsd }),
-    { calls: 0, i: 0, o: 0, w: 0, c: 0 },
-  );
-  // A failed call with no usage still counts against the call limit.
-  const calls = Math.max(sum.calls, error ? 1 : 0);
-  await sql.query(
-    `update generation_jobs set api_calls = api_calls + $2, input_tokens = input_tokens + $3, output_tokens = output_tokens + $4,
-       web_searches = web_searches + $5, estimated_cost_usd = estimated_cost_usd + $6, updated_at = now() where id = $1`,
-    [jobId, calls, sum.i, sum.o, sum.w, sum.c],
-  );
+/** Most API calls one question can take (research can continue 3 times, then reformat, double-check, final check). */
+const CALLS_PER_CHECK = 7;
+
+/** How many checks fit in what's left. 0 means the money is used up; the job's own call limit is applied by budgetProblem. Pure. */
+export function checksToStart(wanted: number, roomUsd: number, costPerCheckUsd: number, callsLeft: number): number {
+  const affordable = Math.floor(roomUsd / Math.max(costPerCheckUsd, 1e-6) + 1e-9);
+  return Math.max(0, Math.min(wanted, affordable, Math.max(1, Math.floor(callsLeft / CALLS_PER_CHECK))));
+}
+
+/**
+ * How many checks may start side by side (0 = not even one fits this month).
+ * This only avoids starting work that couldn't be finished; what guards the
+ * limit is paidStep, which holds the money for each request.
+ */
+async function roomForChecks(job: JobRow, s: AppSettings, wanted: number, model: string): Promise<number> {
+  const m = await monthlyUsage();
+  return checksToStart(wanted, s.monthlyCostLimitUsd - m.costUsd, maxCheckUsd(model, s.maxOutputTokensPerCall), apiCallCapFor(job.target_count, s.maxApiCallsPerJob) - job.api_calls);
+}
+
+async function outOfBudget(s: AppSettings, model: string): Promise<BudgetProblem> {
+  const m = await monthlyUsage();
+  return { reason: "monthly", message: `Monthly estimated AI cost limit reached ($${m.costUsd.toFixed(2)} of $${s.monthlyCostLimitUsd}; the next question could cost up to $${maxCheckUsd(model, s.maxOutputTokensPerCall).toFixed(2)}).` };
 }
 
 // --- job creation ---------------------------------------------------------------
@@ -180,8 +181,68 @@ export async function cancelJob(jobId: string, actor: string): Promise<void> {
 
 export async function resumeJob(jobId: string, actor: string): Promise<void> {
   const db = await getDb();
-  await db.query("update generation_jobs set status = 'queued', error = null, progress_note = 'Resumed', updated_at = now() where id = $1 and status in ('paused','failed')", [jobId]);
+  await db.query("update generation_jobs set status = 'queued', error = null, pause_reason = null, resume_after = null, progress_note = 'Resumed', updated_at = now() where id = $1 and status in ('paused','failed')", [jobId]);
   await audit(actor, "resume_job", "generation_job", jobId);
+}
+
+/**
+ * Finish a batch and tell the admin it needs reading, as one step: a crash in
+ * between would leave a finished batch nobody hears about. With auto-approve
+ * on, the review queue is optional: not worth an alert.
+ */
+async function completeJob(jobId: string, note: string): Promise<void> {
+  const { autoApprove } = await getSettings();
+  const db = await getDb();
+  await db.tx(async (sql) => {
+    if (!(await setJob(jobId, { status: "completed", progress_note: note }, sql)) || autoApprove) return;
+    const r = await sql.one<{ n: number }>("select count(*)::int as n from questions where generation_job_id = $1 and status = 'review'", [jobId]);
+    if (r!.n > 0) await notifyAdmin("review_ready", "info", `${r!.n} new AI question(s) are ready for you to review.`, `review_ready:${jobId}`, sql);
+  });
+}
+
+/** How long a job waits before checking whether AI credits are back. */
+const CREDIT_RETRY_MS = 60 * 60 * 1000;
+
+/** Pause (or, for an automatic job that hit its own call limit, finish) with a reason. */
+async function pauseJob(job: JobRow, p: BudgetProblem): Promise<void> {
+  const db = await getDb();
+  if (p.reason === "job_limit" && job.trigger === "auto") {
+    // Nobody is watching it to press Resume; the nightly check starts a new batch if one is still needed.
+    await completeJob(job.id, p.message);
+    return;
+  }
+  const note = p.reason === "job_limit" ? p.message : `${p.message} It continues by itself once that's sorted.`;
+  await db.tx(async (sql) => {
+    const paused = await sql.one(
+      `update generation_jobs set status = 'paused', pause_reason = $2, resume_after = $3, progress_note = $4, error = null, updated_at = now()
+        where id = $1 and status = 'running' returning id`,
+      [job.id, p.reason, p.reason === "credits" ? new Date(now().getTime() + CREDIT_RETRY_MS) : null, note],
+    );
+    if (!paused) return; // cancelled meanwhile
+    if (p.reason === "credits") {
+      await notifyAdmin("ai_credits", "error", "AI credits ran out, so question generation is paused. Add credits (or raise the spend limit) in the Anthropic Console; it checks hourly and continues by itself.", "ai_credits", sql);
+    } else {
+      await notifyAdmin("budget", "warning", `${p.message} Question generation is paused.`, p.reason === "monthly" ? `budget-month:${today().slice(0, 7)}` : `budget:${job.id}`, sql);
+    }
+  });
+}
+
+/** Re-queue jobs whose reason for pausing may be over. Jobs an admin must decide on stay paused. */
+export async function resumeWaitingJobs(): Promise<void> {
+  const db = await getDb();
+  await db.query(
+    `update generation_jobs set status = 'queued', pause_reason = null, resume_after = null, updated_at = now()
+      where status = 'paused' and pause_reason = 'credits' and resume_after <= $1`,
+    [now()],
+  );
+  const s = await getSettings();
+  const m = await monthlyUsage(db);
+  const next = maxCheckUsd(getAiProvider()?.model ?? "", s.maxOutputTokensPerCall);
+  if (m.costUsd + next <= s.monthlyCostLimitUsd && m.proposals < s.monthlyQuestionLimit) {
+    await db.query(
+      "update generation_jobs set status = 'queued', pause_reason = null, updated_at = now() where status = 'paused' and pause_reason = 'monthly'",
+    );
+  }
 }
 
 // --- advancing --------------------------------------------------------------------
@@ -201,14 +262,16 @@ async function releaseLease(jobId: string, owner: string): Promise<void> {
   await db.query("update generation_jobs set lease_owner = null, lease_until = null where id = $1 and lease_owner = $2", [jobId, owner]);
 }
 
-async function setJob(jobId: string, patch: { status?: JobRow["status"]; progress_note?: string; error?: string | null }) {
-  const db = await getDb();
+async function setJob(jobId: string, patch: { status?: JobRow["status"]; progress_note?: string; error?: string | null }, sql?: Sql): Promise<boolean> {
+  const db = sql ?? (await getDb());
   const finished = patch.status && ["completed", "failed", "cancelled", "paused"].includes(patch.status);
-  await db.query(
+  // Work that was still running when an admin cancelled the batch can't bring it back.
+  const r = await db.one(
     `update generation_jobs set status = coalesce($2, status), progress_note = coalesce($3, progress_note), error = $4,
-       finished_at = case when $5 then now() else finished_at end, updated_at = now() where id = $1`,
+       finished_at = case when $5 then now() else finished_at end, updated_at = now() where id = $1 and status <> 'cancelled' returning id`,
     [jobId, patch.status ?? null, patch.progress_note ?? null, patch.error ?? null, Boolean(finished && patch.status !== "paused")],
   );
+  return r !== null;
 }
 
 /**
@@ -226,64 +289,155 @@ export async function advanceJob(jobId: string, budgetMs = 40_000): Promise<JobR
   }
   let job = await acquireLease(jobId, owner);
   if (!job) return db.one<JobRow>("select * from generation_jobs where id = $1", [jobId]);
+  // A step can outlast the lease; renewing it keeps a second worker from paying for the same checks.
+  let leaseLost = false;
+  const renewLease = async () => {
+    const r = await db.one("update generation_jobs set lease_until = $2 where id = $1 and lease_owner = $3 returning id", [
+      jobId,
+      new Date(now().getTime() + LEASE_SECONDS * 1000),
+      owner,
+    ]);
+    if (!r) leaseLost = true;
+  };
+  const heartbeat = setInterval(() => void renewLease().catch(() => {}), (LEASE_SECONDS * 1000) / 4);
+  const run: RunState = { parallel: PARALLEL_CHECKS };
   try {
     // Each step can take ~30–90s with web research; only start one if there's room.
-    while (Date.now() - started < budgetMs) {
+    while (!leaseLost && Date.now() - started < budgetMs) {
       const s = await getSettings();
       job = (await db.one<JobRow>("select * from generation_jobs where id = $1", [jobId]))!;
-      if (job.status !== "running") break;
-      const done = await step(job, s, provider);
-      await db.query("update generation_jobs set lease_until = $2 where id = $1 and lease_owner = $3", [
-        jobId,
-        new Date(now().getTime() + LEASE_SECONDS * 1000),
-        owner,
-      ]);
+      if (job.status !== "running" || job.lease_owner !== owner) break;
+      let done: boolean;
+      try {
+        done = await step(job, s, provider, run);
+      } catch (e) {
+        if (!(e instanceof AiBillingError)) throw e;
+        await pauseJob(job, { reason: "credits", message: e.message });
+        done = true;
+      }
+      await renewLease();
       if (done) break;
     }
   } catch (e) {
-    await setJob(jobId, { status: "failed", error: e instanceof Error ? e.message.slice(0, 500) : "Unknown error" });
-    await notifyAdmin("job_failed", "error", `Generation job failed: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`, `job_failed:${jobId}`);
+    await db.tx(async (sql) => {
+      if (!(await setJob(jobId, { status: "failed", error: e instanceof Error ? e.message.slice(0, 500) : "Unknown error" }, sql))) return;
+      await notifyAdmin("job_failed", "error", `Generation job failed: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`, `job_failed:${jobId}`, sql);
+    });
   } finally {
+    clearInterval(heartbeat);
     await releaseLease(jobId, owner);
   }
   return db.one<JobRow>("select * from generation_jobs where id = $1", [jobId]);
 }
 
-/** One bounded unit of work. Returns true when the job should stop for now. */
-async function step(job: JobRow, s: AppSettings, provider: AiProvider): Promise<boolean> {
-  const db = await getDb();
-  const pending = await db.one<CandidateRow>(
-    "select * from generation_candidates where job_id = $1 and status = 'proposed' order by created_at, batch_index limit 1",
-    [job.id],
-  );
-  if (pending) {
-    const problem = await budgetProblem(db, job, s);
-    if (problem) {
-      await setJob(job.id, { status: "paused", progress_note: problem });
-      await notifyAdmin("budget", "warning", problem, `budget:${job.id}`);
-      return true;
-    }
-    await verifyCandidate(job, pending, s, provider);
+/** Questions that count towards the target. A hands-off refill needs approved ones, so those set aside for review don't count. */
+export function goodCount(job: Pick<JobRow, "accepted_count" | "held_count" | "trigger">, s: Pick<AppSettings, "autoApprove">): number {
+  return job.accepted_count + (job.trigger === "auto" && s.autoApprove ? 0 : job.held_count);
+}
+
+/** State of one advanceJob call. */
+interface RunState {
+  /** Checks to run side by side; drops to 1 for the rest of the run after a rate limit. */
+  parallel: number;
+}
+
+/** The next candidates to check together: never two that look like the same question (one of them would be wasted). */
+function pickTogether(pending: CandidateRow[], n: number): CandidateRow[] {
+  const out: CandidateRow[] = [];
+  for (const c of pending) {
+    if (out.length >= n) break;
+    const twin = out.some(
+      (o) =>
+        (normalizeSubject(o.proposal.subject) && normalizeSubject(o.proposal.subject) === normalizeSubject(c.proposal.subject)) ||
+        (mostSimilar(c.proposal.prompt, [o], (x) => x.proposal.prompt, 1)[0]?.score ?? 0) >= NEAR_DUPLICATE_THRESHOLD,
+    );
+    if (!twin) out.push(c);
+  }
+  return out;
+}
+
+/** After a rate limit: go one at a time, or stop this run if we already were. */
+async function slowDown(job: JobRow, run: RunState): Promise<boolean> {
+  if (run.parallel > 1) {
+    run.parallel = 1;
     return false;
   }
+  await setJob(job.id, { progress_note: "The AI service is busy; continuing on the next run." });
+  return true;
+}
 
-  const good = job.accepted_count + job.held_count;
+/** Some requests weren't sent. Returns true when the job should stop for now. */
+async function stopForBudget(job: JobRow, stops: AiBudgetStop[], checks: number, run: RunState): Promise<boolean> {
+  if (stops.some((e) => e.reason === "stopped")) return true;
+  const stop = stops.find((e) => e.reason === "job_limit") ?? stops[0];
+  // Checks side by side may only have been in each other's way: what the others held is free again.
+  if (stop.reason === "monthly" && checks > 1) {
+    run.parallel = 1;
+    return false;
+  }
+  await pauseJob(job, { reason: stop.reason as PauseReason, message: stop.message });
+  return true;
+}
+
+/** One bounded unit of work. Returns true when the job should stop for now. */
+async function step(job: JobRow, s: AppSettings, provider: AiProvider, run: RunState): Promise<boolean> {
+  const db = await getDb();
+  const pending = await db.query<CandidateRow>(
+    "select * from generation_candidates where job_id = $1 and status = 'proposed' order by created_at, batch_index limit 24",
+    [job.id],
+  );
+  if (pending.length) {
+    const problem = await budgetProblem(db, job, s);
+    if (problem) {
+      await pauseJob(job, problem);
+      return true;
+    }
+    const n = await roomForChecks(job, s, run.parallel, provider.model);
+    if (n === 0) {
+      await pauseJob(job, await outOfBudget(s, provider.model));
+      return true;
+    }
+    const batch = pickTogether(pending, n);
+    await setJob(job.id, { progress_note: batch.length > 1 ? `Fact-checking ${batch.length} questions…` : `Checking: "${batch[0].proposal.prompt.slice(0, 80)}"` });
+    // Let every check finish and save before acting on one that failed.
+    const results = await Promise.allSettled(batch.map((c) => verifyCandidate(job, c, s, provider)));
+    const errors = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+    const billing = errors.find((e) => e instanceof AiBillingError);
+    if (billing) throw billing;
+    const other = errors.find((e) => !(e instanceof AiRateLimitError));
+    if (other) throw other;
+    if (errors.length) return slowDown(job, run);
+    const stops = results.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
+    return stops.length ? stopForBudget(job, stops, batch.length, run) : false;
+  }
+
+  const good = goodCount(job, s);
   const remaining = job.target_count - good;
   if (remaining <= 0 || job.proposed_count >= job.target_count * 2) {
     const note = remaining <= 0 ? "Finished." : `Stopped after ${job.proposed_count} proposals (limit: 2× target).`;
-    await setJob(job.id, { status: "completed", progress_note: note });
-    await db.query("update generation_jobs set finished_at = now() where id = $1", [job.id]);
-    if (good > 0) await notifyAdmin("review_ready", "info", `${good} new AI question(s) are waiting in the review queue.`, "review_ready");
+    await completeJob(job.id, note);
     return true;
   }
-  const batchSize = Math.min(MAX_BATCH, remaining + 1, job.target_count * 2 - job.proposed_count);
+  // Use up the last few ideas of the month instead of stopping short of the limit.
+  const ideasLeft = Math.max(1, s.monthlyQuestionLimit - (await monthlyUsage(db)).proposals);
+  const batchSize = Math.min(MAX_BATCH, remaining + 1, job.target_count * 2 - job.proposed_count, ideasLeft);
   const problem = await budgetProblem(db, job, s, batchSize);
   if (problem) {
-    await setJob(job.id, { status: "paused", progress_note: problem });
-    await notifyAdmin("budget", "warning", problem, `budget:${job.id}`);
+    await pauseJob(job, problem);
     return true;
   }
-  await proposeBatch(job, batchSize, s, provider);
+  if ((await roomForChecks(job, s, 1, provider.model)) === 0) {
+    await pauseJob(job, await outOfBudget(s, provider.model));
+    return true;
+  }
+  try {
+    await proposeBatch(job, batchSize, s, provider);
+  } catch (e) {
+    if (e instanceof AiBudgetStop) return stopForBudget(job, [e], 1, run);
+    if (!(e instanceof AiRateLimitError)) throw e;
+    run.parallel = 1;
+    return slowDown(job, run);
+  }
   return false;
 }
 
@@ -362,6 +516,20 @@ async function typePlanFor(db: Sql, job: JobRow, count: number, jobTypes: (strin
   return { plan: planTypes(count, bank, inJob, perJobTypeCap(job.target_count)), crowded: crowdedTypes(bank) };
 }
 
+/** Put a candidate back in line, with its retries intact. Research already paid for is kept. */
+async function putBack(db: Sql, candidateId: string): Promise<void> {
+  await db.query("update generation_candidates set attempts = greatest(attempts - 1, 0) where id = $1", [candidateId]);
+}
+
+type AccountError = AiBillingError | AiRateLimitError;
+const isAccountError = (e: unknown): e is AccountError => e instanceof AiBillingError || e instanceof AiRateLimitError;
+
+/** Nothing is wrong with the question: put it back and let step/advanceJob slow down or pause. */
+async function stopForAccount(db: Sql, candidateId: string, e: AccountError): Promise<never> {
+  await putBack(db, candidateId);
+  throw e;
+}
+
 async function proposeBatch(job: JobRow, count: number, s: AppSettings, provider: AiProvider): Promise<void> {
   const db = await getDb();
   const subjects = await db.query<{ s: string }>(
@@ -377,7 +545,7 @@ async function proposeBatch(job: JobRow, count: number, s: AppSettings, provider
   await setJob(job.id, { progress_note: `Proposing ${count} question idea(s)…` });
   let result: Awaited<ReturnType<AiProvider["propose"]>>;
   try {
-    result = await provider.propose({
+    const input = {
       count,
       categories: job.params.categories,
       difficulty: job.params.difficulty,
@@ -387,43 +555,48 @@ async function proposeBatch(job: JobRow, count: number, s: AppSettings, provider
       crowdedTypes: crowded,
       feedback: feedbackText(history.played, history.recent.map((r) => r.prompt)),
       maxTokens: s.maxOutputTokensPerCall,
-    });
+    };
+    result = await paidStep({ job, candidateId: null, model: provider.model, step: "propose", maxTokens: input.maxTokens }, (gate) => provider.propose(input, gate));
   } catch (e) {
+    if (isAccountError(e) || e instanceof AiBudgetStop) throw e;
     const err = e instanceof AiError ? e : new AiError("Proposal failed.");
-    await recordUsage(db, job.id, null, err.usage, err.message);
     if (!err.retryable) throw err;
     await setJob(job.id, { progress_note: `Proposal attempt failed (${err.message}); will retry.` });
     // bounded by the per-job API call limit
     return;
   }
-  await recordUsage(db, job.id, null, result.usage);
+  await resolveNotifications("ai_credits");
   if (result.proposals.length === 0) {
-    await setJob(job.id, { status: "completed", progress_note: "The model returned no new ideas for these settings." });
+    await completeJob(job.id, "The model returned no new ideas for these settings.");
     return;
   }
-  let i = 0;
-  for (const raw of result.proposals.slice(0, count)) {
-    const parsed = ProposalSchema.safeParse(raw);
-    const proposal = parsed.success ? parsed.data : (raw as Proposal);
-    const reasons = parsed.success ? [] : ["Proposal did not match the required structure."];
-    await db.query(
-      `insert into generation_candidates (job_id, batch_index, status, proposal, reasons, normalized_prompt)
-       values ($1, $2, $3, $4, $5, $6)`,
-      [
-        job.id,
-        job.proposed_count + i,
-        parsed.success ? "proposed" : "rejected",
-        JSON.stringify(proposal),
-        JSON.stringify(reasons),
-        normalizePrompt(String((raw as { prompt?: unknown })?.prompt ?? "")),
-      ],
+  await db.tx(async (sql) => {
+    // Another batch may have added ideas while this one was waiting for the AI.
+    await lockAiBudget(sql);
+    const room = Math.max(0, s.monthlyQuestionLimit - (await monthlyUsage(sql)).proposals);
+    const ideas = result.proposals.slice(0, Math.min(count, room));
+    let invalid = 0;
+    for (const [i, raw] of ideas.entries()) {
+      const parsed = ProposalSchema.safeParse(raw);
+      if (!parsed.success) invalid++;
+      await sql.query(
+        `insert into generation_candidates (job_id, batch_index, status, proposal, reasons, normalized_prompt)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [
+          job.id,
+          job.proposed_count + i,
+          parsed.success ? "proposed" : "rejected",
+          JSON.stringify(parsed.success ? parsed.data : raw),
+          JSON.stringify(parsed.success ? [] : ["Proposal did not match the required structure."]),
+          normalizePrompt(String((raw as { prompt?: unknown })?.prompt ?? "")),
+        ],
+      );
+    }
+    await sql.query(
+      `update generation_jobs set proposed_count = proposed_count + $2, rejected_count = rejected_count + $3, updated_at = now() where id = $1`,
+      [job.id, ideas.length, invalid],
     );
-    i++;
-  }
-  await db.query(
-    `update generation_jobs set proposed_count = proposed_count + $2, rejected_count = rejected_count + $3, updated_at = now() where id = $1`,
-    [job.id, i, result.proposals.slice(0, count).filter((r) => !ProposalSchema.safeParse(r).success).length],
-  );
+  });
 }
 
 /** The short time frame players see on the reveal (never research notes). */
@@ -464,12 +637,33 @@ export function sourceExactAnswer(p: Proposal, r: Research): number | null {
   const v = r.value_in_source;
   if (v === null || v === undefined || !Number.isFinite(v) || v === p.answer) return null;
   if (p.scoring_type === "year") return null;
-  if (r.verdict !== "supported" || !r.matches_wording || r.is_ambiguous || r.conflicting_sources) return null;
-  if (r.combine && r.combine !== "none") return null;
-  if (!p.allow_negative && v < 0) return null;
-  if (p.scoring_type === "percent" && (v < 0 || v > 100)) return null;
+  if (!cleanEvidence(p, r, v)) return null;
   const gap = Math.abs(v - p.answer) / Math.max(Math.abs(p.answer), Math.abs(v), 1e-9);
   return gap <= 0.1 ? v : null;
+}
+
+/** Clear support for this exact wording, with the number read straight off the page (not computed) in the right unit. */
+function cleanEvidence(p: Proposal, r: Research, v: number): boolean {
+  if (r.verdict !== "supported" || !r.matches_wording || r.is_ambiguous || r.conflicting_sources) return false;
+  if (r.combine && r.combine !== "none") return false;
+  if (unitsConflict(p.unit, r.unit_in_source)) return false;
+  if (!p.allow_negative && v < 0) return false;
+  return !(p.scoring_type === "percent" && (v < 0 || v > 100));
+}
+
+/**
+ * The writer works from memory and is sometimes plainly wrong while the page is
+ * clear. This is the page's number when it's far from the writer's but the
+ * evidence is clean. Only a lead: correctFromSource wants a second opinion too. Pure.
+ */
+export function sourceCorrection(p: Proposal, r: Research): number | null {
+  const v = r.value_in_source;
+  if (v === null || v === undefined || !Number.isFinite(v) || valuesMatch(p.answer, v, p.scoring_type === "year")) return null;
+  if (p.scoring_type === "year" && !Number.isInteger(v)) return null;
+  // Worked-out answers can't be read off a page.
+  const type = typeOf({ storedType: p.question_type, prompt: p.prompt ?? "", scoringType: p.scoring_type, unit: p.unit, category: p.category });
+  if (type === "team_stats" || type === "years_between") return null;
+  return cleanEvidence(p, r, v) ? v : null;
 }
 
 /** Calendar years must match exactly: the usual 0.5% would let 1975 pass for 1969. */
@@ -540,6 +734,7 @@ export function decide(p: Proposal, research: Research, source: SourceCheck, dup
   if (research.is_ambiguous) reasons.push(`Possibly ambiguous: ${research.ambiguity_notes || "see notes"}`);
   if (!research.matches_wording) reasons.push("Evidence does not match the question's wording, unit or period exactly.");
   if (!valuesMatch(p.answer, research.value_in_source, p.scoring_type === "year")) reasons.push(`The fact-checker found ${research.value_in_source ?? "no number"}${research.unit_in_source ? ` ${research.unit_in_source}` : ""}, but the question's answer is ${p.answer}.`);
+  if (unitsConflict(p.unit, research.unit_in_source)) reasons.push(`The source's number is in ${research.unit_in_source}, but the question asks for ${p.unit}.`);
   for (const a of arithmeticProblems(p, research)) reasons.push(`Math check: ${a}.`);
   if (research.source_url) {
     try {
@@ -573,6 +768,7 @@ export function relaxedBlockers(p: Proposal, research: Research, source?: Source
   if (source?.status === "excerpt_not_found") out.push("the quote isn't on the source page");
   if (source?.status === "number_not_in_excerpt" && (research.combine ?? "none") === "none") out.push("the quote doesn't contain the answer");
   if (!valuesMatch(p.answer, research.value_in_source, p.scoring_type === "year")) out.push("the source's number doesn't match the answer");
+  if (unitsConflict(p.unit, research.unit_in_source)) out.push(`the source's number is in ${research.unit_in_source}, not ${p.unit}`);
   if (!research.source_url || !research.source_title || !research.excerpt) out.push("no source link, title and quote were recorded");
   const draft = proposalToDraft(p, research);
   for (const w of wordingChecks(draft)) out.push(w.message);
@@ -599,23 +795,54 @@ export function crossCheckAgrees(p: Proposal, independent: number | null): boole
   return diff <= Math.abs(a) * rel;
 }
 
-/** Runs the double-check (counts against the limits). Returns null when approved, else the reason it wasn't. */
-async function relaxedCheck(job: JobRow, c: CandidateRow, research: Research, source: SourceCheck, s: AppSettings, provider: AiProvider): Promise<string | null> {
-  const blockers = relaxedBlockers(c.proposal, research, source);
-  if (blockers.length) return `Relaxed auto-approve skipped: ${blockers.join("; ")}.`;
+/** Blind double-check of `p.answer` (counts against the limits). Returns null when it agrees, else why not. */
+async function doubleCheck(job: JobRow, c: CandidateRow, p: Proposal, s: AppSettings, provider: AiProvider): Promise<string | null> {
   if (!provider.crossCheck) return "Relaxed auto-approve skipped: the AI double-check isn't available.";
-  const db = await getDb();
-  const problem = await budgetProblem(db, job, s);
-  if (problem) return `Relaxed auto-approve skipped: ${problem}`;
   try {
-    const r = await provider.crossCheck(c.proposal);
-    await recordUsage(db, job.id, c.id, r.usage);
-    if (crossCheckAgrees(c.proposal, r.answer)) return null;
-    return `AI double-check disagreed: it answered ${r.answer ?? "\"don't know\""} (proposed answer ${c.proposal.answer}).`;
+    const r = await paidStep({ job, candidateId: c.id, model: provider.model, step: "cross_check", maxTokens: s.maxOutputTokensPerCall }, (gate) => provider.crossCheck!(p, gate));
+    if (crossCheckAgrees(p, r.answer)) return null;
+    return `AI double-check disagreed: it answered ${r.answer ?? "\"don't know\""} (proposed answer ${p.answer}).`;
   } catch (e) {
+    if (isAccountError(e)) return stopForAccount(await getDb(), c.id, e);
+    if (e instanceof AiBudgetStop) {
+      if (e.reason === "job_limit") return `Relaxed auto-approve skipped: ${e.message}`;
+      throw e; // waits, with its research kept
+    }
     const err = e instanceof AiError ? e : new AiError("Double-check failed.");
-    await recordUsage(db, job.id, c.id, err.usage, err.message);
     return `AI double-check could not run: ${err.message}`;
+  }
+}
+
+/**
+ * When the writer's number is wrong but the page is clear, use the page's
+ * number instead of throwing the question away: only if we find it on the page
+ * ourselves and a double-check that sees neither number lands on it too.
+ */
+async function correctFromSource(job: JobRow, c: CandidateRow, research: Research, s: AppSettings, provider: AiProvider): Promise<Proposal | null> {
+  const v = sourceCorrection(c.proposal, research);
+  if (v === null) return null;
+  const p: Proposal = { ...c.proposal, answer: v, allow_decimal: c.proposal.allow_decimal || !Number.isInteger(v) };
+  const source = await sourceChecker(research.source_url, research.excerpt, v);
+  if (source.status !== "supported" || decide(p, research, source, []).status !== "accepted") return null;
+  return (await doubleCheck(job, c, p, s, provider)) === null ? p : null;
+}
+
+/** The last look before a question goes live unread. Returns the reveal text to use, or why it needs a human. */
+async function finalCheck(job: JobRow, c: CandidateRow, p: Proposal, research: Research, s: AppSettings, provider: AiProvider): Promise<{ explanation: string } | { problem: string }> {
+  try {
+    const { review } = await paidStep({ job, candidateId: c.id, model: provider.model, step: "final_review", maxTokens: s.maxOutputTokensPerCall }, (gate) => provider.finalReview(p, research, gate));
+    if (!review.ok) return { problem: `Final check: ${review.problem.trim().slice(0, 300) || "it wasn't sure about this one."}` };
+    const explanation = review.explanation.trim();
+    const bad = runContentChecks({ ...proposalToDraft(p, research), explanation }).some((x) => ["family_suitability", "explanation_missing", "explanation_long"].includes(x.code));
+    return bad ? { problem: "Final check: it didn't return usable reveal text." } : { explanation };
+  } catch (e) {
+    if (isAccountError(e)) return stopForAccount(await getDb(), c.id, e);
+    if (e instanceof AiBudgetStop) {
+      if (e.reason === "job_limit") return { problem: `Final check skipped: ${e.message}` };
+      throw e;
+    }
+    const err = e instanceof AiError ? e : new AiError("Final check failed.");
+    return { problem: `Final check could not run: ${err.message}` };
   }
 }
 
@@ -648,60 +875,108 @@ async function duplicateHits(sql: Sql, jobId: string, candidateId: string, p: Pr
   ];
 }
 
-async function verifyCandidate(job: JobRow, c: CandidateRow, s: AppSettings, provider: AiProvider): Promise<void> {
+/** Check one question. Returns why it has to wait when a request couldn't be sent. */
+async function verifyCandidate(job: JobRow, c: CandidateRow, s: AppSettings, provider: AiProvider): Promise<AiBudgetStop | null> {
+  try {
+    await runChecks(job, c, s, provider);
+    return null;
+  } catch (e) {
+    if (!(e instanceof AiBudgetStop)) throw e;
+    // Research that was cut off partway has to be paid for again, so that does use up a try.
+    if (!e.usage.length) await putBack(await getDb(), c.id);
+    return e;
+  }
+}
+
+async function runChecks(job: JobRow, c: CandidateRow, s: AppSettings, provider: AiProvider): Promise<void> {
   const db = await getDb();
   let p = c.proposal;
   await db.query("update generation_candidates set attempts = attempts + 1, updated_at = now() where id = $1", [c.id]);
-  await setJob(job.id, { progress_note: `Checking: "${p.prompt.slice(0, 80)}"` });
 
   // Cheap checks first — don't pay for research on something we'd reject anyway.
   const dupHits = await duplicateHits(db, job.id, c.id, p);
   const pre = runContentChecks({ ...proposalToDraft(p), sourceUrl: "https://placeholder.invalid", sourceTitle: "x", sourceExcerpt: "x" });
-  const preHard = pre.filter((x) => x.level === "error" && ["family_suitability", "celebrity_wealth", "scoring", "prompt_long", "category", "difficulty"].includes(x.code));
+  const preHard = pre.filter(
+    (x) =>
+      (x.level === "error" && ["family_suitability", "celebrity_wealth", "scoring", "prompt_long", "category", "difficulty"].includes(x.code)) ||
+      x.code === "answer_in_prompt",
+  );
   const preDup = dupHits.find((d) => d.score >= NEAR_DUPLICATE_THRESHOLD);
   if (preHard.length || preDup) {
     const reasons = [...preHard.map((x) => x.message), ...(preDup ? [`Duplicate of an existing question: "${preDup.prompt}".`] : [])];
     await finishCandidate(job, c, "rejected", reasons, pre, null, null, "failed", s);
     return;
   }
+  // Runs that died mid-check (a crash, a server timeout) also use up tries, so nothing is paid for forever.
+  if (c.attempts > s.maxRetriesPerCandidate + 1) {
+    await finishCandidate(job, c, "held", ["Checking this question kept getting interrupted."], pre, null, null, "needs_review", s);
+    return;
+  }
 
   let research: Research;
-  try {
-    const r = await provider.research(p, s.maxOutputTokensPerCall);
-    await recordUsage(db, job.id, c.id, r.usage);
-    research = r.research;
-  } catch (e) {
-    const err = e instanceof AiError ? e : new AiError("Research failed.");
-    await recordUsage(db, job.id, c.id, err.usage, err.message);
-    if (!err.retryable || c.attempts + 1 > s.maxRetriesPerCandidate) {
-      await finishCandidate(job, c, "held", [`Research could not be completed: ${err.message}`], pre, null, null, "needs_review", s);
+  if (c.research) {
+    research = c.research; // paid for in an earlier run that stopped before finishing
+  } else {
+    try {
+      const r = await paidStep({ job, candidateId: c.id, model: provider.model, step: "research", maxTokens: s.maxOutputTokensPerCall }, (gate) => provider.research(p, s.maxOutputTokensPerCall, gate));
+      await resolveNotifications("ai_credits");
+      research = r.research;
+    } catch (e) {
+      if (isAccountError(e)) return stopForAccount(db, c.id, e);
+      if (e instanceof AiBudgetStop) throw e;
+      const err = e instanceof AiError ? e : new AiError("Research failed.");
+      if (!err.retryable || c.attempts + 1 > s.maxRetriesPerCandidate) {
+        await finishCandidate(job, c, "held", [`Research could not be completed: ${err.message}`], pre, null, null, "needs_review", s);
+      }
+      return; // otherwise stays 'proposed' and is retried on a later step
     }
-    return; // otherwise stays 'proposed' and is retried on a later step
+    await db.query("update generation_candidates set research = $2 where id = $1", [c.id, JSON.stringify(research)]);
   }
 
   const originalAnswer = p.answer;
+  const notes: string[] = [];
   // The writer works from memory and rounds (3,000 lb); the fact-checker reads
   // the page (2,955 lb). When they're close and the evidence is clean, use the
   // source's exact figure so a player who looks it up gets full points.
   const sourceAnswer = sourceExactAnswer(p, research);
   if (sourceAnswer !== null) {
     p = { ...p, answer: sourceAnswer, allow_decimal: p.allow_decimal || !Number.isInteger(sourceAnswer) };
-    c = { ...c, proposal: p };
+    notes.push(`Answer set to the source's exact figure (${sourceAnswer}); the writer had proposed ${originalAnswer}.`);
+  } else if (s.autoApprove) {
+    const corrected = await correctFromSource(job, c, research, s, provider);
+    if (corrected) {
+      p = corrected;
+      notes.push(`Answer corrected to the source's figure (${p.answer}), which a separate AI double-check agreed with; the writer had proposed ${originalAnswer}.`);
+    }
   }
+  if (p !== c.proposal) c = { ...c, proposal: p };
 
   const source = research.source_url && research.excerpt
     ? await sourceChecker(research.source_url, research.excerpt, p.answer)
     : ({ status: "invalid_url", detail: "The research step returned no source URL or excerpt.", checkedAt: now().toISOString() } as SourceCheck);
   const d = decide(p, research, source, dupHits);
-  if (sourceAnswer !== null) d.reasons.unshift(`Answer set to the source's exact figure (${sourceAnswer}); the writer had proposed ${originalAnswer}.`);
+  d.reasons.unshift(...notes);
+
+  let relaxed = false;
   if (d.status === "held" && s.autoApprove && s.approvalMode === "relaxed") {
-    const why = await relaxedCheck(job, c, research, source, s, provider);
+    const blockers = relaxedBlockers(p, research, source);
+    const why = blockers.length ? `Relaxed auto-approve skipped: ${blockers.join("; ")}.` : await doubleCheck(job, c, p, s, provider);
     if (why === null) {
-      const notes = ["Approved in relaxed mode: research found a supporting source and an independent AI double-check agreed.", ...d.reasons.map((r) => `(Relaxed past: ${r})`)];
-      await finishCandidate(job, c, "accepted", notes, d.checks, research, source, "auto_passed", s, true);
+      relaxed = true;
+      d.reasons = ["Approved in relaxed mode: research found a supporting source and an independent AI double-check agreed.", ...d.reasons.map((r) => `(Relaxed past: ${r})`)];
+    } else d.reasons.push(why);
+  }
+  if (s.autoApprove && (relaxed || d.status === "accepted")) {
+    const last = await finalCheck(job, c, p, research, s, provider);
+    if ("problem" in last) {
+      await finishCandidate(job, c, "held", [last.problem, ...d.reasons], d.checks, research, source, "needs_review", s);
       return;
     }
-    await finishCandidate(job, c, d.status, [...d.reasons, why], d.checks, research, source, d.verification, s);
+    if (last.explanation !== p.explanation.trim()) {
+      c = { ...c, proposal: { ...p, explanation: last.explanation } };
+      d.reasons.push("The final check rewrote the reveal text to match the source.");
+    }
+    await finishCandidate(job, c, "accepted", d.reasons, d.checks, research, source, "auto_passed", s, relaxed);
     return;
   }
   await finishCandidate(job, c, d.status, d.reasons, d.checks, research, source, d.verification, s);
@@ -722,6 +997,14 @@ async function finishCandidate(
 ): Promise<void> {
   const db = await getDb();
   await db.tx(async (sql) => {
+    // Hold the job row until the candidate, question and counters are saved.
+    // Cancellation and lease takeover update this same row, so neither can
+    // slip between this ownership check and an automatic approval.
+    const owned = await sql.one(
+      "select id from generation_jobs where id = $1 and status = 'running' and lease_owner = $2 and lease_until > $3 for update",
+      [job.id, job.lease_owner, now()],
+    );
+    if (!owned) return;
     let questionId: string | null = null;
     if (status !== "rejected") {
       // Research takes a while: another job may have saved the same fact since the first check.
@@ -800,7 +1083,7 @@ export async function reverifyCandidate(candidateId: string, actor: string): Pro
   }
   const col = c.status === "accepted" ? "accepted_count" : c.status === "held" ? "held_count" : "rejected_count";
   await db.query(`update generation_jobs set ${col} = greatest(${col} - 1, 0), status = 'queued', finished_at = null, updated_at = now() where id = $1`, [c.job_id]);
-  await db.query("update generation_candidates set status = 'proposed', attempts = 0, reasons = '[]', updated_at = now() where id = $1", [candidateId]);
+  await db.query("update generation_candidates set status = 'proposed', attempts = 0, research = null, reasons = '[]', updated_at = now() where id = $1", [candidateId]);
   await audit(actor, "reverify_candidate", "generation_candidate", candidateId);
   return c.job_id;
 }

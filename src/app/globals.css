@@ -196,3 +196,68 @@ html:has(.theme-gameshow), body:has(.theme-gameshow) {
 .theme-gameshow .wordmark {
   color: var(--color-sun);
 }
+
+/* ===================================================================
+ * Admin theme: a plain, light workspace with the game's navy, yellow and
+ * pink as accents. Same tokens as above, so shared components just work.
+ * =================================================================== */
+.theme-admin {
+  --color-paper: #f4f6fb;
+  --color-card: #ffffff;
+  --color-ink: #161a3a;
+  --color-ink-soft: #565d7e;
+  --color-line: #dfe3ee;
+  --color-coral: #c0264b;
+  --color-coral-soft: #fde7ec;
+  --color-sun: #ffd23f;
+  --color-sun-soft: #fff5d6;
+  --color-mint: #0b6e62;
+  --color-mint-soft: #d8f4ee;
+  --color-sky: #2355c4;
+  --color-sky-soft: #e3ecff;
+  --color-plum: #454d7a;
+  --color-plum-soft: #e9ecf7;
+  --color-primary: #1b2160;
+  --color-primary-fg: #ffffff;
+  --color-secondary: #1b2160;
+  --color-secondary-fg: #ffffff;
+
+  --font-display: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+
+  min-height: 100dvh;
+  color: var(--color-ink);
+  background: var(--color-paper);
+}
+html:has(.theme-admin), body:has(.theme-admin) {
+  background: #f4f6fb;
+}
+.theme-admin :is(.btn-primary, .btn-ink, .btn-soft) {
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.625rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+.theme-admin :is(.btn-primary, .btn-ink):hover:not(:disabled) {
+  background: #2a3280;
+}
+.theme-admin .btn-soft {
+  border-width: 1px;
+}
+.theme-admin :is(.btn-primary, .btn-ink):active {
+  transform: none;
+}
+.theme-admin :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: #1b2160;
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+}
+.theme-admin :focus-visible {
+  outline: 2px solid var(--color-sky);
+  outline-offset: 2px;
+}
+.theme-admin aside :focus-visible, .theme-admin .on-stage :focus-visible {
+  outline-color: #ffd23f;
+}

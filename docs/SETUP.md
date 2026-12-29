@@ -15,6 +15,7 @@ Do the steps in order. Keep a private note (password manager or a text file **ou
 | `CRON_SECRET` | **Manual** — you make one up (Step 4) |
 | Your admin account | **Manual** — create a user + paste one SQL line (Step 5) |
 | `ANTHROPIC_API_KEY` | **Manual, optional** — only for AI-generated questions (Step 7) |
+| Automatic refills and alert emails | **Manual, optional** — Resend key + one SQL snippet (Step 8) |
 
 Don't add `LOCAL_ADMIN_PASSWORD`, `LOCAL_SESSION_SECRET`, `LOCAL_DB_DIR` or `ALLOW_DEMO_CONTENT` on Vercel — they're for running on your own computer only.
 
@@ -73,7 +74,37 @@ The site will build but show "Supabase is not configured" until Step 2 — that'
 5. Vercel → **Settings** → **Environment Variables** → add `ANTHROPIC_API_KEY` (type **Secret**, Production) → then **Deployments** → **⋯** → **Redeploy**.
 6. Check: `/admin/generate` no longer says "AI generation is unavailable". Leave `ANTHROPIC_MODEL` unset to use the cheapest model (`claude-haiku-5-5`).
 
-## Step 8 — Check it works
+## Step 8 — (Optional) Automatic refills and alert emails
+**Emails**
+1. https://resend.com → sign up with the email address that should receive the alerts (its shared sender only delivers to that address).
+2. **API Keys** → **Create API Key** (Sending access) → copy it.
+3. Vercel → **Settings** → **Environment Variables** → add `RESEND_API_KEY` (type **Secret**, Production) → redeploy.
+4. Admin → **Settings** → **Alert emails** → enter that same address → **Save address** → **Send a test email**. (`ADMIN_ALERT_EMAIL` in Vercel also works; it's used when no address is saved.)
+5. To send to a different address, verify a domain in Resend and set `ALERT_FROM_EMAIL` to an address on it.
+
+**Background worker** (Vercel's free plan runs jobs once a day; every 10 minutes this starts a batch if one is needed, retries failed ones and continues the rest)
+1. Supabase → **SQL Editor** → **New query**. Put in your site address and your `CRON_SECRET`, then **Run**:
+   ```sql
+   create extension if not exists pg_cron;
+   create extension if not exists pg_net;
+
+   select vault.create_secret('https://YOUR-SITE.vercel.app', 'closest_wins_url');
+   select vault.create_secret('YOUR-CRON-SECRET', 'closest_wins_cron_secret');
+
+   select cron.schedule('closest-wins-worker', '*/10 * * * *', $$
+     select net.http_get(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'closest_wins_url') || '/api/cron/jobs',
+       headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'closest_wins_cron_secret')),
+       timeout_milliseconds := 15000
+     );
+   $$);
+   ```
+2. After 10 minutes, check it: `select status_code, error_msg, created from net._http_response order by created desc limit 5;` should show `202`. (`401` = wrong secret.)
+3. To stop it: `select cron.unschedule('closest-wins-worker');`
+
+**Switch it on:** Admin → **Settings** → tick the box → **Turn autopilot on**. This generates, approves and schedules without you, so questions go live without anyone reading them. Your spending limits stay as they are. To keep approving questions yourself, leave autopilot off and switch on only generating and scheduling under **Automation, step by step**; you're emailed when a batch is ready to review.
+
+## Step 9 — Check it works
 1. Open the site on your phone → "Pick your player" appears → pick one.
 2. Home says **"Today's challenge isn't ready yet"** — expected; production never uses the unverified demo questions.
 3. In `/admin`: add questions (**Questions → Add manually**, or **Generate**), approve them, then **Schedule → Fill empty days**.

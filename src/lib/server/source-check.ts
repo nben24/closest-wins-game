@@ -69,7 +69,16 @@ function decodeEntities(s: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&ndash;|&#8211;/g, "–")
     .replace(/&mdash;|&#8212;/g, "—")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+    .replace(/&minus;/g, "−")
+    .replace(/&plusmn;/g, "±")
+    .replace(/&asymp;/g, "≈")
+    .replace(/&le;/g, "≤")
+    .replace(/&ge;/g, "≥")
+    .replace(/&deg;/g, "°")
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_, hex, dec) => {
+      const n = hex ? parseInt(hex, 16) : Number(dec);
+      return n <= 0x10ffff ? String.fromCodePoint(n) : " ";
+    });
 }
 
 /** Normalize for quote matching: case, whitespace, quotes, dashes, footnote markers. */
@@ -82,11 +91,61 @@ export function normalizeForMatch(s: string): string {
     .replace(/[“”„″]/g, '"')
     .replace(/[‐-―−]/g, "-")
     .replace(/\s+/g, " ")
+    // Keep a numeric minus attached even when HTML/typography spaces it out.
+    // A dash following another number still denotes a range ("1990 - 95").
+    .replace(/(?<![a-z0-9.])- (?=\.?\d)/g, (match, offset: number, text: string) => /\d $/.test(text.slice(0, offset)) ? match : "-")
     .replace(/ ([,.;:!?)])/g, "$1")
     .trim();
 }
 
-/** Does `excerpt` appear in `page`? Allows "…"-separated fragments, each ≥ 20 chars (a bare number is not evidence). */
+/** "1,630" → "1630", so a number is one piece. */
+const joinDigits = (s: string) => s.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+
+/** Words that change what a number or sentence says when they're left out of a quote. */
+const NEGATIONS = /^(not|no|never|nor|neither|without|cannot|hardly|barely|false|untrue|\w+n't)$/;
+const BOUNDS =
+  /^(up|to|upto|until|over|under|above|below|beyond|within|between|from|than|least|most|more|less|fewer|greater|higher|lower|almost|nearly|approximately|approx|about|around|roughly|circa|maximum|minimum|max|min|average|estimated|minus|negative|plus|except|excluding|half|quarter|third|twice|double|triple|hundred|thousand|million|billion|trillion|dozen|percent|per|or)$/;
+const isNumber = (t: string | undefined) => t !== undefined && /\d/.test(t);
+/** Numbers, signs and comparison symbols. */
+const isExact = (t: string) => /[^a-z']/.test(t);
+
+/** Words, whole numbers with their sign, and the symbols that change a number. A dash between numbers is a range, not a minus. */
+const TOKEN = /(?<![a-z0-9.])-(?=\.?\d)(?:\d+(?:\.\d+)?|\.\d+)|\d+(?:\.\d+)?|[a-z]+(?:'[a-z]+)?|[<>≤≥~≈±+%$€£¥]|(?<=\d ?)-(?= ?\d)/g;
+interface Token {
+  text: string;
+  start: number;
+  end: number;
+}
+const tokenize = (s: string): Token[] => [...s.matchAll(TOKEN)].map((m) => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
+
+/**
+ * May a quote be cut out of `page` at [start, end)? Not when the cut leaves out
+ * something that changes it: a minus sign or digits, "up to" or "not" just
+ * before it, "million", "or less" or "below zero" just after it.
+ */
+function cleanCut(page: string, start: number, end: number): boolean {
+  const before = page.slice(Math.max(0, start - 80), start);
+  const after = page.slice(end, end + 80);
+  const quote = page.slice(start, end);
+  if (/^[a-z0-9]/.test(quote) && /[a-z0-9]$/.test(before)) return false;
+  if (/[a-z0-9]$/.test(quote) && /^[a-z0-9]/.test(after)) return false;
+  // Only the same sentence counts, and for "up to" and the like the same clause ("Over the years, 630 people…").
+  const lead = (end: RegExp) => tokenize(before.split(end).pop()!).slice(-3).map((t) => t.text);
+  const tokens = tokenize(quote).map((t) => t.text);
+  if (lead(/[.!?;:|]\s/).some((t) => NEGATIONS.test(t))) return false;
+  if (tokens.slice(0, 3).some(isNumber)) {
+    if (/^[.\d]/.test(quote) && /(?:[-.,<>≤≥~≈±]|\d[ -]+)$/.test(before)) return false;
+    if (lead(/[.!?;:|,]\s/).some((t) => BOUNDS.test(t) || /^[<>≤≥~≈±]$/.test(t))) return false;
+  }
+  if (tokens.slice(-3).some(isNumber)) {
+    if (/\d$/.test(quote) && /^(?:[.,]\d| ?[-+%±⁄/]| ?- ?\d| (?:hundred|thousand|million|billion|trillion|dozen|percent|bn|m|k)\b)/.test(after)) return false;
+    // "630 feet or less", "40 degrees below zero", "630 feet to 700 feet"
+    if (/^ ?(?:°? ?[a-z]+ )?(?:or (?:less|more|fewer|under|over|above|below|so)|at (?:most|least)|(?:is|are|was|were) not|below|and a (?:half|quarter|third)|to -?\d)\b/.test(after)) return false;
+  }
+  return true;
+}
+
+/** Does `excerpt` appear in `page`? Allows "…"-separated fragments in the page's order, each ≥ 20 chars (a bare number is not evidence). */
 export function excerptInText(excerpt: string, page: string): boolean {
   const hay = normalizeForMatch(page);
   const parts = normalizeForMatch(excerpt)
@@ -94,12 +153,59 @@ export function excerptInText(excerpt: string, page: string): boolean {
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
   if (parts.length === 0) return false;
-  return parts.every((p) => p.length >= 20 && hay.includes(p));
+  let from = 0;
+  return parts.every((p) => {
+    if (p.length < 20) return false;
+    for (let i = hay.indexOf(p, from); i >= 0; i = hay.indexOf(p, i + 1)) {
+      if (cleanCut(hay, i, i + p.length)) {
+        from = i + p.length;
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
-/** Does the text mention the number in any common written form? */
+/** Small words that never change a fact. Next to a number, only these may be missing from a quote. */
+const FILLER = /^(the|a|an|of|on|is|are|was|were|it|its|that|which|also)$/;
+
+/**
+ * Fallback for quotes copied with a few words left out: every word and number
+ * of the quote must appear on the page in the same order, close together.
+ * What was skipped can't be a number, a sign, a "not" or a word like "up to",
+ * and next to a number nothing but filler may be missing. Swapped, changed or
+ * added words never pass, so "630 tall, 400 wide" isn't "400 tall, 630 wide".
+ * Pure.
+ */
+export function passageInText(excerpt: string, page: string): boolean {
+  const quote = tokenize(joinDigits(normalizeForMatch(excerpt))).map((t) => t.text);
+  if (quote.length < 8) return false; // too little to go on
+  const hay = joinDigits(normalizeForMatch(page));
+  const words = tokenize(hay);
+  const maxSkipped = Math.max(2, Math.floor(quote.length * 0.2));
+  const maySkip = (i: number) => {
+    const w = words[i].text;
+    if (isExact(w) || NEGATIONS.test(w) || BOUNDS.test(w)) return false;
+    if (FILLER.test(w) || (w === "in" && isNumber(words[i + 1]?.text))) return true; // "in 1965", but not "6 in"
+    return ![-2, -1, 1, 2].some((d) => isNumber(words[i + d]?.text));
+  };
+  for (let start = 0; start < words.length; start++) {
+    if (words[start].text !== quote[0]) continue;
+    let q = 1;
+    let skipped = 0;
+    let i = start + 1;
+    for (; q < quote.length && i < words.length; i++) {
+      if (words[i].text === quote[q]) q++;
+      else if (!maySkip(i) || ++skipped > maxSkipped) break;
+    }
+    if (q === quote.length && cleanCut(hay, words[start].start, words[i - 1].end)) return true;
+  }
+  return false;
+}
+
+/** Does the text mention the number, with its sign, in any common written form? */
 export function textMentionsNumber(text: string, n: number): boolean {
-  const t = normalizeForMatch(text).replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d) (?=\d{3}\b)/g, "$1");
+  const t = joinDigits(normalizeForMatch(text)).replace(/(\d) (?=\d{3}\b)/g, "$1");
   const candidates = new Set<string>();
   const abs = Math.abs(n);
   candidates.add(String(abs));
@@ -117,13 +223,19 @@ export function textMentionsNumber(text: string, n: number): boolean {
   }
   const small = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
   if (Number.isInteger(abs) && abs <= 12) candidates.add(small[abs]);
-  // A negative answer needs a minus sign or a word for it.
-  const sign = n < 0 && !/\b(below|minus|negative)\b/.test(t) ? "-" : "";
+  // A dash right before a number is a minus sign, unless it joins two things ("1990-95", "arch—630").
+  const minus = "(?<![a-z0-9.])[-]";
   return [...candidates].some((c) => {
     // Whole numbers and whole words only: 124 is not in "124.5", nor "ten" in "often".
-    const before = /^[a-z]/.test(c) ? "(^|[^a-z0-9-])" : sign ? "(^|[^0-9.])-" : "(^|[^0-9.])";
-    const after = /[a-z]$/.test(c) ? "(?![a-z0-9])" : "(?![0-9]|\\.[0-9])";
-    return new RegExp(`${before}${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${after}`, "i").test(t);
+    const word = /^[a-z]/.test(c);
+    const body = `${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${/[a-z]$/.test(c) ? "(?![a-z0-9])" : "(?![0-9]|\\.[0-9])"}`;
+    const start = word ? "(?<![a-z0-9-])" : "(?<![0-9.])";
+    if (n < 0) {
+      // A negative answer needs a minus sign or a word for it, right at this number.
+      return new RegExp(`${minus}${body}|\\b(?:minus|negative) ${body}|${start}${body}(?: ?°)?(?: ?[a-z]+){0,3}? below\\b`).test(t);
+    }
+    // And a positive one can't come from "-40" or "minus 40".
+    return new RegExp(`${start}(?<!${minus})(?<!\\b(?:minus|negative) )${body}`).test(t);
   });
 }
 
@@ -184,7 +296,7 @@ export async function checkSource(sourceUrl: string | null, excerpt: string | nu
     return { status: "inaccessible", detail: `Could not fetch the source independently (${e instanceof Error ? e.message : "error"}). Review manually.`, checkedAt };
   }
   const base = { checkedAt, finalUrl: page.finalUrl, pageTitle: page.title.slice(0, 200) };
-  if (!excerptInText(excerpt, page.text)) {
+  if (!excerptInText(excerpt, page.text) && !passageInText(excerpt, page.text)) {
     return { ...base, status: "excerpt_not_found", detail: "The quoted excerpt was not found on the fetched page." };
   }
   if (!textMentionsNumber(excerpt, answer)) {
