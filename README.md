@@ -28,7 +28,7 @@ npm run dev                       # http://localhost:3000
 With no Supabase variables set the app runs in **local mode**:
 
 - An embedded Postgres (PGlite) stored in `.data/pglite`, migrated automatically on first request.
-- 49 **demo questions** loaded automatically. They were written from general knowledge, are **not verified**, and are labeled "Demo questions · not verified" everywhere players see them.
+- 49 **demo questions** loaded automatically. They were written from general knowledge, are **not verified**, and are labeled as demo in the admin area.
 - Guests are identified by a signed, httpOnly cookie.
 - Admin: open `/admin`, sign in with `LOCAL_ADMIN_PASSWORD`.
 - AI generation is disabled until `ANTHROPIC_API_KEY` is set; the admin UI says so. No paid calls happen otherwise.
@@ -40,7 +40,7 @@ Reset local data: stop the server and delete `.data/`.
 ```bash
 npm run lint
 npm run typecheck
-npm test            # 75 unit + integration tests (scoring, timing, DST, lifecycle, groups, pipeline…), real Postgres via PGlite
+npm test            # unit + integration tests (scoring, timing, DST, lifecycle, groups, pipeline…), real Postgres via PGlite
 npm run test:e2e    # Playwright: builds production, plays full games on mobile + desktop viewports
 npm run check       # lint + typecheck + tests + production build
 ```
@@ -100,7 +100,7 @@ Each email is saved before it's sent and retried for 7 days, using the same Rese
 ## Getting the first month of questions
 
 1. Set `ANTHROPIC_API_KEY` (from console.anthropic.com → API keys). Optionally set a workspace spend limit there as a hard cap.
-2. Admin → **Settings**: review the limits (defaults: 20 questions/job, 60 API calls/job, 250 proposals/month, **$3/month estimated**). Leave auto-approve **off** for now.
+2. Admin → **Settings**: review the limits (defaults: 150 API calls/job for up to 50 questions and proportionally more for bigger jobs, 250 proposals/month, **$5/month estimated**). Leave auto-approve **off** for now.
 3. Admin → **Generate**: request 20 questions across all categories. Keep the job page open — it processes the job in bounded steps and shows each candidate, its source, the verbatim excerpt, and why it was accepted, held or rejected. Repeat until you have ~150–180 accepted/held candidates (30 days × 5, plus a reserve).
 4. Admin → **Questions → status: review**: open each question, click the source, check the number/unit/period, run the independent source check if needed, then approve (individually, or select several and bulk-approve).
 5. Admin → **Schedule → Fill empty days** (30 days). Review the sets; swap questions or unschedule days as needed. A day's set is snapshotted and locked when it's published (first player of the day or the daily cron).
@@ -160,7 +160,7 @@ Jobs are durable rows advanced in bounded steps under a lease, so they survive t
 
 - RLS on all tables with no policies; `anon`/`authenticated` hold no privileges. Server routes use a privileged connection and enforce identity, ownership, membership and admin role in code.
 - Answers, explanations and sources are only returned for finalized rounds; group answer comparisons only after the viewer completes the day; only submitted answers are compared; non-members get the same 404 as a missing group.
-- Nicknames/avatars/group labels come only from reviewed word lists, re-validated on the server; combinations screened; no free text anywhere.
+- Nicknames/avatars/group labels come only from reviewed word lists, re-validated on the server; combinations screened. The only free text is a problem report on a question, which only the admin sees.
 - Postgres-backed rate limits on play, profile, group creation, joins (brute-force protection for invite codes), invite previews and local admin login. IPs are only stored as salted hashes.
 - Secrets only in environment variables; `.env*` is gitignored except `.env.example`.
 
@@ -170,7 +170,7 @@ Jobs are durable rows advanced in bounded steps under a lease, so they survive t
 
 | Service | What costs money | Controls |
 |---|---|---|
-| Anthropic API | Tokens + web searches during question generation only (never during gameplay) | No key = no calls. Monthly **estimated** cost cap (default **$5**, jobs pause when reached), monthly proposal cap, per-job question/API-call caps, proposals capped at 2× target, bounded retries. Also set a hard spend limit in the Anthropic console. |
+| Anthropic API | Tokens + web searches during question generation only (never during gameplay) | No key = no calls. Monthly **estimated** cost cap (default **$5**, jobs pause when reached), monthly proposal cap, per-job API-call cap, proposals capped at 2× target, bounded retries. Also set a hard spend limit in the Anthropic console. |
 | Supabase | Free tier covers family/friends scale (note: free projects pause after ~1 week without activity) | Monitor in the dashboard. |
 | Vercel | Hobby (free) tier: one cron per day, enough here | — |
 
@@ -179,6 +179,8 @@ Jobs are durable rows advanced in bounded steps under a lease, so they survive t
 To spend even less: generate in small batches, approve what's held instead of regenerating, or turn auto-generate off and top up by hand.
 
 ## Project layout
+
+Full technical guide, for developers and coding agents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```
 src/app/(game)/        player pages (home, play, practice, results, groups, join, history, profile, about)

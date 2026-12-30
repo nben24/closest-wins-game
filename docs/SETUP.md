@@ -69,7 +69,7 @@ The site will build but show "Supabase is not configured" until Step 2 — that'
 ## Step 7 — (Optional) AI question generation
 1. https://console.anthropic.com → sign in.
 2. **Settings** → **Billing** → add a small prepaid credit (e.g. $5).
-3. **Settings** → **Limits** → set a low monthly spend limit (e.g. $5). This is a hard cap outside the app (the app also stops at its own $3/month estimate).
+3. **Settings** → **Limits** → set a low monthly spend limit (e.g. $5). This is a hard cap outside the app (the app also stops at its own $5/month estimate).
 4. **Settings** → **API Keys** → **Create Key** → name it `closest-wins` → copy it (starts with `sk-ant-`; shown only once).
 5. Vercel → **Settings** → **Environment Variables** → add `ANTHROPIC_API_KEY` (type **Secret**, Production) → then **Deployments** → **⋯** → **Redeploy**.
 6. Check: `/admin/generate` no longer says "AI generation is unavailable". Leave `ANTHROPIC_MODEL` unset to use the cheapest model (`claude-haiku-5-5`).
