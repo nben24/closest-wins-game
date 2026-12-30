@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/db";
 import { addDays } from "@/lib/time";
-import { scheduleDate, STORED_TYPE_SQL, today } from "@/lib/server/challenges";
+import { eligiblePool, scheduleDate, STORED_TYPE_SQL, today } from "@/lib/server/challenges";
 import { typeOf, type QuestionType } from "@/lib/question-types";
 import { ApiError } from "@/lib/server/errors";
 import { lockSchedule } from "@/lib/server/locks";
@@ -101,6 +101,9 @@ export async function swapQuestion(challengeId: string, position: number, questi
     if (c.status === "published") throw new ApiError(400, "published", "Published challenges are immutable.");
     const used = await sql.one("select 1 from challenge_questions where question_id = $1", [questionId]);
     if (used) throw new ApiError(409, "used", "That question is already scheduled or used.");
+    if (!(await eligiblePool(sql)).some((q) => q.id === questionId)) {
+      throw new ApiError(409, "ineligible", "Choose an approved, unused question that does not repeat a fact.");
+    }
     await sql.query("update challenge_questions set question_id = $3 where challenge_id = $1 and position = $2", [challengeId, position, questionId]);
     await audit(actor, "swap", "daily_challenge", challengeId, { position, questionId }, sql);
   });

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { getDb, type Sql } from "@/lib/db";
 import { hasRelativeTime, runContentChecks, wordingChecks, type CheckResult, type QuestionDraft } from "@/lib/content-checks";
 import { unitsConflict } from "@/lib/units";
-import { mostSimilar, sameFact, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
+import { mostSimilar, factIndex, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
 import { getSettings, type AppSettings } from "@/lib/server/admin/settings";
 import { apiCallCapFor, monthlyUsage, paidStep } from "@/lib/server/ai/budget";
 import { AiBillingError, AiBudgetStop, AiError, AiRateLimitError, getAiProvider, type AiProvider } from "@/lib/server/ai/provider";
@@ -853,22 +853,19 @@ async function finalCheck(job: JobRow, c: CandidateRow, p: Proposal, research: R
  * same candidate doesn't, so re-verifying works.
  */
 async function duplicateHits(sql: Sql, jobId: string, candidateId: string, p: Proposal): Promise<{ prompt: string; score: number }[]> {
-  const existing = await sql.query<{ prompt: string; answer: number; subject_key: string; normalized_prompt: string }>(
-    "select prompt, answer, subject_key, normalized_prompt from questions where candidate_id is distinct from $1::uuid",
+  const existing = await sql.query<{ prompt: string; answer: number; subject: string }>(
+    `select prompt, answer, subject_key as subject from questions where candidate_id is distinct from $1::uuid
+     union all
+     select cq.prompt, cq.answer, q.subject_key as subject
+       from challenge_questions cq join questions q on q.id = cq.question_id
+      where cq.prompt is not null and cq.prompt <> q.prompt`,
     [candidateId],
   );
   const siblings = await sql.query<{ prompt: string }>(
     "select proposal->>'prompt' as prompt from generation_candidates where job_id = $1 and id <> $2 and status in ('accepted','held')",
     [jobId, candidateId],
   );
-  const norm = normalizePrompt(p.prompt);
-  const subj = normalizeSubject(p.subject);
-  const exact = existing.find(
-    (e) =>
-      e.normalized_prompt === norm ||
-      (subj && e.subject_key === subj) ||
-      sameFact({ prompt: p.prompt, subject: p.subject, answer: p.answer }, { prompt: e.prompt, subject: e.subject_key, answer: e.answer }),
-  );
+  const exact = factIndex(existing).match(p);
   return [
     ...(exact ? [{ prompt: exact.prompt, score: 1 }] : []),
     ...mostSimilar(p.prompt, [...existing, ...siblings], (e) => e.prompt, 3).map((h) => ({ prompt: h.item.prompt, score: h.score })),

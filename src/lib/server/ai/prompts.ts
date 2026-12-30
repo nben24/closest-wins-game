@@ -118,6 +118,8 @@ ${opts.instructions ? "If the administrator's notes below ask for a specific kin
 Categories to use (spread evenly): ${opts.categories.join(", ")}.
 Difficulty mix (approximate %): easy ${opts.difficulty.easy}, medium ${opts.difficulty.medium}, hard ${opts.difficulty.hard}.
 ${planText}${opts.feedback ? `\n${opts.feedback}\n\n` : ""}${opts.instructions ? `Administrator's notes for this batch:\n<admin_notes>\n${opts.instructions}\n</admin_notes>\n` : ""}
+Choose fresh facts across the allowed categories. Vary the specific people, places, objects and events.
+Changing units, rounding, wording or the source does not make a fact new. Prefer less familiar examples over common trivia staples.
 Do not repeat these existing subjects (or close variants of them):
 <existing_subjects>
 ${opts.avoidSubjects.join("\n") || "(none yet)"}

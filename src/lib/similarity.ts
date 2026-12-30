@@ -93,3 +93,53 @@ export function mostSimilar<T>(prompt: string, items: T[], getText: (t: T) => st
 
 /** Threshold above which two prompts are treated as near-duplicates. */
 export const NEAR_DUPLICATE_THRESHOLD = 0.62;
+
+/** Normalize common ways of asking for the same measurement. Keep the entity
+ * and qualifiers (e.g. blue whale vs humpback whale), not the display unit. */
+const MEASUREMENTS = [
+  ["speed", /\b(speed|fast|fastest|velocity|mph|kph|kmh|km h|miles per hour|kilomet(?:er|re)s per hour)\b/g,
+      /\b(top|maximum|max|peak|sprints?|sprinting|run|runs|running|reach|reached|hit|travel|clocked|recorded|short|bursts?|during|miles|kilometers|kilometres|hour|km)\b/g],
+  ["height", /\b(height|tall|high|elevation|altitude)\b/g,
+      /\b(feet|foot|ft|meters?|metres?|above|sea|level|stands?|standing)\b/g],
+  ["weight", /\b(weight|weighs?|heavy|mass)\b/g,
+      /\b(pounds?|lbs?|kilograms?|kg|grams?|tons?|tonnes?)\b/g],
+  ["runtime", /\b(runtime|running time)\b/g, /\b(minutes?|mins?|hours?|movie|film)\b/g],
+  ["distance", /\b(distance|far)\b/g, /\b(apart|between|miles?|km|kilometers?|kilometres?|feet|meters?|metres?)\b/g],
+] as const;
+
+function measurementKey(text: string): string | null {
+  const words = normalizePrompt(text);
+  for (const [metric, names, units] of MEASUREMENTS) {
+    if (!words.match(names)) continue;
+    const entity = normalizeSubject(words.replace(names, " ").replace(units, " ").replace(/\b(can|could|has|have|around|estimated|known|record|total)\b/g, " "));
+    if (entity) return metric + ":" + entity;
+  }
+  return null;
+}
+
+export function factKeys(f: Pick<Fact, "subject" | "prompt">): string[] {
+  const subject = normalizeSubject(f.subject);
+  return [normalizePrompt(f.prompt), subject && "subject:" + subject, measurementKey(f.subject), measurementKey(f.prompt)]
+    .filter((k): k is string => Boolean(k));
+}
+
+/** Build once per bank scan. Exact keys catch changes of units or rounding.
+ * Only compare fuzzy wording for plausible answers, never by number alone. */
+export function factIndex<T extends Fact>(facts: T[]) {
+  const keys = new Map<string, T>();
+  const indexed: T[] = [];
+
+  function add(f: T) {
+    for (const k of factKeys(f)) keys.set(k, f);
+    indexed.push(f);
+  }
+  function match(f: Fact): T | undefined {
+    for (const k of factKeys(f)) {
+      const hit = keys.get(k);
+      if (hit) return hit;
+    }
+    return indexed.find((other) => sameFact(f, other));
+  }
+  for (const f of facts) add(f);
+  return { add, match };
+}

@@ -4,6 +4,7 @@ import { getDb, type Sql } from "@/lib/db";
 import { env } from "@/lib/env";
 import { typeOf } from "@/lib/question-types";
 import { pickDailySet, pickReplacement, type NearbyQuestion, type PoolQuestion } from "@/lib/scheduler";
+import { factIndex, type Fact } from "@/lib/similarity";
 import { addDays, challengeNumber, gameDateOf } from "@/lib/time";
 import { now } from "@/lib/server/clock";
 import { lockSchedule } from "@/lib/server/locks";
@@ -30,18 +31,38 @@ export function today(): string {
 export const STORED_TYPE_SQL = "(select gc.proposal->>'question_type' from generation_candidates gc where gc.id = q.candidate_id)";
 
 type TypedRow = { prompt: string; storedType: string | null; scoringType: string; unit: string; category: string };
-/** Approved questions never used in any challenge. Demo content only where allowed. */
+/** Published snapshots survive later edits. Include upcoming slots when reserving
+ * more questions, but never let a later booking displace an earlier publication. */
+async function scheduledFacts(sql: Sql, publishedOnly = false) {
+  const rows = await sql.query<Fact>(
+    `select coalesce(cq.prompt, q.prompt) as prompt, coalesce(cq.answer, q.answer) as answer,
+            q.subject_key as subject
+       from challenge_questions cq join questions q on q.id = cq.question_id
+      where not $1::boolean or cq.prompt is not null`,
+    [publishedOnly],
+  );
+  return factIndex(rows);
+}
+
+/** Count at most one copy of each unused fact, even for emergency refills. */
 export async function eligiblePool(sql: Sql, allowDemo = env.allowDemoContent): Promise<PoolQuestion[]> {
-  const rows = await sql.query<Omit<PoolQuestion, "type"> & TypedRow>(
-    `select q.id, q.prompt, q.category, q.difficulty, q.subject_key as "subjectKey",
+  const rows = await sql.query<Omit<PoolQuestion, "type"> & TypedRow & { answer: number }>(
+    `select q.id, q.answer, q.prompt, q.category, q.difficulty, q.subject_key as "subjectKey",
             q.scoring_type as "scoringType", q.unit, ${STORED_TYPE_SQL} as "storedType"
        from questions q
       where q.status = 'approved'
         and ($1 or not q.is_demo)
-        and not exists (select 1 from challenge_questions cq where cq.question_id = q.id)`,
+        and not exists (select 1 from challenge_questions cq where cq.question_id = q.id)
+      order by q.created_at, q.id`,
     [allowDemo],
   );
-  return rows.map((r) => ({ id: r.id, prompt: r.prompt, category: r.category, difficulty: r.difficulty, subjectKey: r.subjectKey, type: typeOf(r) }));
+  const seen = await scheduledFacts(sql);
+  return rows.filter((r) => {
+    const fact = { prompt: r.prompt, subject: r.subjectKey, answer: r.answer };
+    if (seen.match(fact)) return false;
+    seen.add(fact);
+    return true;
+  }).map((r) => ({ id: r.id, prompt: r.prompt, category: r.category, difficulty: r.difficulty, subjectKey: r.subjectKey, type: typeOf(r) }));
 }
 
 async function recentSubjects(sql: Sql, date: string, windowDays = 30): Promise<NearbyQuestion[]> {
@@ -165,24 +186,29 @@ export async function publishChallenge(sql: Sql, challengeId: string, actor: str
   if (ch.status === "published") return ch;
 
   // "for share" keeps an admin edit from landing between this approval check and the snapshot below.
-  const slots = await sql.query<{ position: number; question_id: string; status: string; is_demo: boolean; difficulty: PoolQuestion["difficulty"]; subjectKey: string } & TypedRow>(
-    `select cq.position, cq.question_id, q.status, q.is_demo, q.difficulty, q.prompt, q.category, q.subject_key as "subjectKey",
+  const slots = await sql.query<{ position: number; question_id: string; status: string; is_demo: boolean; answer: number; difficulty: PoolQuestion["difficulty"]; subjectKey: string } & TypedRow>(
+    `select cq.position, cq.question_id, q.status, q.is_demo, q.answer, q.difficulty, q.prompt, q.category, q.subject_key as "subjectKey",
             q.scoring_type as "scoringType", q.unit, ${STORED_TYPE_SQL} as "storedType"
        from challenge_questions cq join questions q on q.id = cq.question_id
       where cq.challenge_id = $1 order by cq.position for share of q`,
     [challengeId],
   );
   const allowDemo = env.allowDemoContent;
-  const bad = slots.filter((s) => s.status !== "approved" || (s.is_demo && !allowDemo));
+  // Also check days booked before the all-time filter was introduced.
+  const played = await scheduledFacts(sql, true);
+  const bad = slots.filter((s) => {
+    if (s.status !== "approved" || (s.is_demo && !allowDemo)) return true;
+    const fact = { prompt: s.prompt, subject: s.subjectKey, answer: s.answer };
+    if (played.match(fact)) return true;
+    played.add(fact);
+    return false;
+  });
   const missingPositions = Array.from({ length: QUESTIONS_PER_DAY }, (_, i) => i + 1).filter(
     (p) => !slots.some((s) => s.position === p),
   );
   if (bad.length || missingPositions.length) {
     let pool = await eligiblePool(sql, allowDemo);
     const keep = slots.filter((s) => !bad.includes(s));
-    for (const s of bad) {
-      await sql.query("delete from challenge_questions where challenge_id = $1 and position = $2", [challengeId, s.position]);
-    }
     const need: { position: number; difficulty: PoolQuestion["difficulty"]; old?: string }[] = [
       ...bad.map((b) => ({ position: b.position, difficulty: b.difficulty, old: b.question_id })),
       ...missingPositions.map((p) => ({ position: p, difficulty: "medium" as const })),
@@ -207,6 +233,7 @@ export async function publishChallenge(sql: Sql, challengeId: string, actor: str
         await notifyAdmin("publish_failed", "error", `Could not publish ${ch.challenge_date}: no approved replacement question.`, `publish:${ch.challenge_date}`, sql);
         throw new Error("no replacement available");
       }
+      if (n.old) await sql.query("delete from challenge_questions where challenge_id = $1 and position = $2", [challengeId, n.position]);
       day.push(choice);
       await sql.query(
         "insert into challenge_questions (challenge_id, position, question_id, replaced_question_id, replaced_at) values ($1, $2, $3, $4, $5)",
@@ -216,7 +243,7 @@ export async function publishChallenge(sql: Sql, challengeId: string, actor: str
     await notifyAdmin(
       "publish_replaced",
       "warning",
-      `${ch.challenge_date}: ${need.length} scheduled question(s) were no longer approved and were replaced from the reserve.${repeats ? ` ${repeats} of them may repeat a subject from the same day: the reserve had nothing else.` : ""}`,
+      `${ch.challenge_date}: ${need.length} scheduled question(s) were ineligible or repeated a fact and were replaced from the reserve.${repeats ? ` ${repeats} of them may repeat a subject from the same day: the reserve had nothing else.` : ""}`,
       undefined,
       sql,
     );

@@ -7,10 +7,9 @@ import { updateSettings } from "@/lib/server/admin/settings";
 import { advanceJob, createJob, decide, relaxedBlockers, reverifyCandidate, setSourceCheckerForTests } from "@/lib/server/ai/pipeline";
 import { setAiProviderForTests, type AiProvider, type CallUsage } from "@/lib/server/ai/provider";
 import type { Proposal, Research } from "@/lib/server/ai/schemas";
-import { fillSchedule, publishChallenge, today } from "@/lib/server/challenges";
+import { fillSchedule, getPlayableChallenge, today } from "@/lib/server/challenges";
 import { textMentionsNumber, type SourceCheck } from "@/lib/server/source-check";
-import { sameFact } from "@/lib/similarity";
-import { addDays } from "@/lib/time";
+import { factIndex, sameFact } from "@/lib/similarity";
 import { fakeClock, freshDb, resetClock } from "./support/db";
 
 const usage = (purpose: string): CallUsage => ({ purpose, model: "fake", inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, webSearches: 0, costUsd: 0.01 });
@@ -92,6 +91,16 @@ describe("factual checks", () => {
 });
 
 describe("same fact, different words", () => {
+  it("recognizes a measurement across units without banning the animal or the metric", () => {
+    const old = { prompt: "What is the top sprint speed of a cheetah, in miles per hour?", subject: "cheetah speed top", answer: 70 };
+    const seen = factIndex([old]);
+    expect(seen.match({ prompt: "How fast can cheetahs run in km/h?", subject: "big cat sprint", answer: 110 })).toBe(old);
+    expect(seen.match({ prompt: "What does a cheetah weigh?", subject: "cheetah weight", answer: 70 })).toBeUndefined();
+    expect(seen.match({ prompt: "How fast can a lion run?", subject: "lion speed", answer: 50 })).toBeUndefined();
+    expect(factIndex([{ prompt: "How tall is Mount Everest in feet?", subject: "everest height", answer: 29032 }])
+      .match({ prompt: "What is the elevation of Mount Everest in meters?", subject: "himalayan summit", answer: 8849 })).toBeDefined();
+  });
+
   it("needs the answers to agree", () => {
     const a = { prompt: "How many steps lead to the top of the Eiffel Tower?", subject: "eiffel tower steps", answer: 1665 };
     expect(sameFact(a, { prompt: "Climbing the Eiffel Tower, how many stairs is it to the top?", subject: "paris stairs", answer: 1665 })).toBe(true);
@@ -120,6 +129,18 @@ describe("with a database", () => {
     await db.close();
   });
   const aiQuestions = () => db.query<{ id: string; status: string; candidate_id: string }>("select id, status, candidate_id from questions where provenance = 'ai'");
+
+  it("rejects a reworded speed question before paying for research", async () => {
+    await createManualQuestion(manual({ prompt: "What is the top sprint speed of a cheetah, in miles per hour?", subject: "cheetah top speed", answer: 70, unit: "mph" }), "admin");
+    let researched = false;
+    setAiProviderForTests(new Fake([proposal({ prompt: "How fast can cheetahs run in km/h?", subject: "land animal sprint", answer: 110, unit: "km/h" })], () => {
+      researched = true;
+      return research();
+    }));
+    const job = await advanceJob(await createJob(params, "admin"), 10_000);
+    expect(job!.rejected_count).toBe(1);
+    expect(researched).toBe(false);
+  });
 
   it("rechecks duplicates when saving, in case another job saved the fact during research", async () => {
     await updateSettings({ autoApprove: true }, "admin");
@@ -188,8 +209,8 @@ describe("with a database", () => {
     expect(await status()).toEqual({ status: "review", verified_at: null });
   });
 
-  it("still publishes when only a repeat is left, and tells the admin", async () => {
-    const day = addDays(today(), 1);
+  it("keeps the slot and alerts the admin when the only spare repeats a fact", async () => {
+    const day = today();
     await fillSchedule(day, 1, "admin");
     const slots = await db.query<{ challenge_id: string; question_id: string }>("select challenge_id, question_id from challenge_questions order by position");
     await db.query("update questions set status = 'archived' where id <> all($1::uuid[])", [slots.map((s) => s.question_id)]);
@@ -200,8 +221,8 @@ describe("with a database", () => {
       [slots[0].question_id],
     );
     await db.query("update questions set status = 'review' where id = $1", [slots[4].question_id]);
-    const ch = await db.tx((sql) => publishChallenge(sql, slots[0].challenge_id, "test"));
-    expect(ch.status).toBe("published");
-    expect((await db.one<{ message: string }>("select message from admin_notifications where kind = 'publish_replaced'"))!.message).toMatch(/may repeat/);
+    expect(await getPlayableChallenge(day)).toBeNull();
+    expect(await db.one("select 1 from admin_notifications where kind = 'publish_failed'")).toBeTruthy();
+    expect(await db.one("select question_id from challenge_questions where position = 5")).toMatchObject({ question_id: slots[4].question_id });
   });
 });

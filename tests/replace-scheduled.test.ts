@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "@/lib/db";
-import { listChallenges } from "@/lib/server/admin/ops";
+import { listChallenges, swapQuestion } from "@/lib/server/admin/ops";
 import { setQuestionStatus } from "@/lib/server/admin/questions";
-import { fillSchedule, getPlayableChallenge, publishChallenge, replaceRemovedScheduled, today } from "@/lib/server/challenges";
+import { eligiblePool, fillSchedule, getPlayableChallenge, publishChallenge, replaceRemovedScheduled, today } from "@/lib/server/challenges";
 import { addDays } from "@/lib/time";
 import { fakeClock, freshDb, resetClock } from "./support/db";
 
@@ -24,6 +24,27 @@ const slot = (date: string, position: number) =>
   );
 
 describe("replacing removed questions on scheduled days", () => {
+  it("protects scheduled and published facts beyond 30 days, including legacy bookings and swaps", async () => {
+    const later = addDays(today(), 90);
+    await fillSchedule(today(), 1, "admin");
+    await fillSchedule(later, 1, "admin");
+    const old = (await slot(today(), 1))!;
+    const future = (await slot(later, 1))!;
+    const spare = (await eligiblePool(db))[0];
+    await db.query("update questions set prompt = 'What is the top sprint speed of a cheetah, in miles per hour?', subject_key = 'cheetah speed top', answer = 70 where id = $1", [old.question_id]);
+    await db.query("update questions set prompt = 'How fast can cheetahs run in km/h?', subject_key = 'wild cat sprint', answer = 110 where id = $1", [spare.id]);
+    expect((await eligiblePool(db)).some(q => q.id === spare.id)).toBe(false);
+    await expect(swapQuestion(future.challenge_id, 1, spare.id, "admin")).rejects.toMatchObject({ code: "ineligible" });
+    await db.tx(sql => publishChallenge(sql, old.challenge_id, "test"));
+    // The immutable snapshot must still block a repeat after an edit to the bank.
+    await db.query("update questions set prompt = 'How many spots does a cheetah have?', subject_key = 'cheetah spots' where id = $1", [old.question_id]);
+    expect((await eligiblePool(db)).some(q => q.id === spare.id)).toBe(false);
+    await db.query("update challenge_questions set question_id = $1 where challenge_id = $2 and position = 1", [spare.id, future.challenge_id]);
+    await db.tx(sql => publishChallenge(sql, future.challenge_id, "test"));
+    expect((await slot(later, 1))!.replaced_question_id).toBe(spare.id);
+    expect((await slot(today(), 1))!.question_id).toBe(old.question_id);
+  });
+
   it("swaps a rejected question out right away and remembers what it replaced", async () => {
     const day = addDays(today(), 2);
     await fillSchedule(addDays(today(), 1), 3, "admin");

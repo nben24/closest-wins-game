@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb, isUniqueViolation, type Sql } from "@/lib/db";
 import { hasErrors, runContentChecks, type CheckResult, type QuestionDraft } from "@/lib/content-checks";
-import { mostSimilar, sameFact, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
+import { factKeys, mostSimilar, sameFact, NEAR_DUPLICATE_THRESHOLD, normalizePrompt, normalizeSubject } from "@/lib/similarity";
 import type { ScoringType } from "@/lib/scoring";
 import { now } from "@/lib/server/clock";
 import { ApiError } from "@/lib/server/errors";
@@ -129,9 +129,8 @@ export async function findDuplicates(prompt: string, subject: string, excludeId?
     "select id, prompt, answer, reference_period, status, subject_key, normalized_prompt from questions where status in ('draft','review','approved','archived') and ($1::uuid is null or id <> $1::uuid)",
     [excludeId ?? null],
   );
-  const norm = normalizePrompt(prompt);
-  const subj = normalizeSubject(subject);
-  const exact = rows.filter((r) => r.normalized_prompt === norm || (subj && r.subject_key === subj));
+  const keys = new Set(factKeys({ prompt, subject }));
+  const exact = rows.filter((r) => factKeys({ prompt: r.prompt, subject: r.subject_key }).some((k) => keys.has(k)));
   const near = mostSimilar(prompt, rows, (r) => r.prompt, 5).filter((h) => h.score >= NEAR_DUPLICATE_THRESHOLD);
   const out = new Map<string, DuplicateHit>();
   const hit = (r: (typeof rows)[number], score: number) =>
