@@ -93,6 +93,12 @@ export async function setLocalPlayerCookieForDev(authUserId: string): Promise<vo
   store.set(LOCAL_COOKIE, `${authUserId}.${sign(authUserId)}`, cookieOpts);
 }
 
+/** Local mode only: forget this browser's guest. */
+export async function clearLocalIdentity(): Promise<void> {
+  const store = await cookies();
+  store.delete(LOCAL_COOKIE);
+}
+
 export async function setLocalAdminCookie(): Promise<void> {
   const store = await cookies();
   store.set(LOCAL_ADMIN_COOKIE, `admin.${sign("admin")}`, { ...cookieOpts, maxAge: 60 * 60 * 12 });

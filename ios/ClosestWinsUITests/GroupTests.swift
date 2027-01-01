@@ -65,5 +65,20 @@ final class GroupTests: XCTestCase {
         app.alerts.buttons["Leave"].tap()
         XCTAssertTrue(app.staticTexts["No groups yet"].waitForExistence(timeout: 15))
         snap("5-left")
+
+        // Deleting the account starts over, and stays that way after a relaunch.
+        app.tabBars.buttons["Today"].tap()
+        app.buttons["player"].tap()
+        tap("Delete my account")
+        XCTAssertTrue(app.alerts.buttons["Delete"].waitForExistence(timeout: 5))
+        snap("6-delete")
+        app.alerts.buttons["Delete"].tap()
+        let start = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "Let's play")).firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        tap("Let's play")
+        XCTAssertTrue(app.buttons["player"].waitForExistence(timeout: 15))
     }
 }

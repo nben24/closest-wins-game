@@ -127,21 +127,28 @@ async function requireMember(sql: Sql, groupId: string, playerId: string): Promi
 export async function leaveGroup(playerId: string, groupId: string): Promise<void> {
   const db = await getDb();
   await db.tx(async (sql) => {
-    const g = await requireMember(sql, groupId, playerId);
-    await sql.query("delete from group_members where group_id = $1 and player_id = $2", [groupId, playerId]);
-    if (g.owner_player_id === playerId) {
-      const next = await sql.one<{ player_id: string }>(
-        "select player_id from group_members where group_id = $1 order by joined_at limit 1",
-        [groupId],
-      );
-      if (next) {
-        await sql.query("update groups set owner_player_id = $2 where id = $1", [groupId, next.player_id]);
-        await sql.query("update group_members set role = 'owner' where group_id = $1 and player_id = $2", [groupId, next.player_id]);
-      } else {
-        await sql.query("delete from groups where id = $1", [groupId]);
-      }
-    }
+    await requireMember(sql, groupId, playerId);
+    await leaveGroupIn(sql, playerId, groupId);
   });
+}
+
+/** Leave one group inside a transaction. An owner hands it to the earliest member; an empty group is deleted. */
+export async function leaveGroupIn(sql: Sql, playerId: string, groupId: string): Promise<void> {
+  // Locked, so two people leaving at once can't hand the group to each other.
+  const g = await sql.one<GroupRow>("select * from groups where id = $1 for update", [groupId]);
+  if (!g) return;
+  await sql.query("delete from group_members where group_id = $1 and player_id = $2", [groupId, playerId]);
+  if (g.owner_player_id !== playerId) return;
+  const next = await sql.one<{ player_id: string }>(
+    "select player_id from group_members where group_id = $1 order by joined_at limit 1",
+    [groupId],
+  );
+  if (next) {
+    await sql.query("update groups set owner_player_id = $2 where id = $1", [groupId, next.player_id]);
+    await sql.query("update group_members set role = 'owner' where group_id = $1 and player_id = $2", [groupId, next.player_id]);
+  } else {
+    await sql.query("delete from groups where id = $1", [groupId]);
+  }
 }
 
 export async function removeMember(ownerId: string, groupId: string, memberId: string): Promise<void> {

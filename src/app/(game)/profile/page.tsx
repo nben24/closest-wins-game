@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { IdentityPicker, Onboarding } from "@/components/Onboarding";
 import { Shell, Spinner } from "@/components/Shell";
@@ -8,7 +9,10 @@ import { setSoundEnabled, soundEnabled } from "@/lib/client/sound";
 import { useSession } from "@/lib/client/session";
 
 export default function ProfilePage() {
-  const { status, me, setMe } = useSession();
+  const router = useRouter();
+  const { status, me, setMe, deleteAccount } = useSession();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sound, setSound] = useState(false);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
@@ -17,6 +21,18 @@ export default function ProfilePage() {
   }, []);
   if (status === "loading") return <Shell><Spinner /></Shell>;
   if (!me) return <Shell hideNav><Onboarding /></Shell>;
+  const remove = async () => {
+    if (!confirm(`Delete ${me.name}? Your scores, history and groups will be gone for good. This can't be undone.`)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteAccount();
+      router.push("/");
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Something went wrong.");
+      setDeleting(false);
+    }
+  };
   return (
     <Shell>
       <div className="space-y-6">
@@ -54,7 +70,20 @@ export default function ProfilePage() {
           <p className="text-ink-soft">
             If you clear this site&apos;s data, use private browsing, or switch devices, you&apos;ll start fresh as a new player.
           </p>
-          <Link href="/about" className="btn-ghost -ml-3">Privacy & how it works</Link>
+          <p className="flex flex-wrap">
+            <Link href="/about" className="btn-ghost -ml-3">How it works</Link>
+            <Link href="/privacy" className="btn-ghost">Privacy</Link>
+            <Link href="/support" className="btn-ghost">Support</Link>
+          </p>
+        </section>
+
+        <section className="card space-y-2 p-5 text-base">
+          <h2 className="font-display text-xl font-extrabold">Delete my account</h2>
+          <p className="text-ink-soft">Permanently removes your player, scores, history and group memberships. Groups you own pass to another member.</p>
+          {deleteError && <p role="alert" className="font-semibold text-coral">{deleteError}</p>}
+          <button type="button" className="btn-soft w-full text-coral" disabled={deleting} onClick={remove}>
+            {deleting ? "Deleting…" : "Delete my account"}
+          </button>
         </section>
       </div>
     </Shell>

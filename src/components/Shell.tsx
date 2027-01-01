@@ -55,7 +55,7 @@ export function Shell({ children, wide = false, hideNav = false, compact = false
         {children}
       </main>
       {!compact && (
-        <footer className="pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-center text-sm text-ink-soft">
+        <footer className="px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-center text-sm text-ink-soft">
           made by{" "}
           <a href={CREATOR.profileUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-ink underline-offset-2 hover:underline">
             @{CREATOR.handle}
@@ -64,6 +64,10 @@ export function Shell({ children, wide = false, hideNav = false, compact = false
           <a href={CREATOR.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
             source code on GitHub
           </a>
+          <br />
+          <Link href="/privacy" className="underline-offset-2 hover:underline">privacy</Link>
+          {" · "}
+          <Link href="/support" className="underline-offset-2 hover:underline">support</Link>
         </footer>
       )}
     </div>

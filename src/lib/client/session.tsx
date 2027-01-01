@@ -28,6 +28,8 @@ interface SessionValue {
   /** Make sure this browser has an (anonymous) identity. */
   ensureIdentity: () => Promise<void>;
   setMe: (me: Me) => void;
+  /** Permanently delete this player, then forget the session so the next one starts clean. */
+  deleteAccount: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -71,8 +73,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  const deleteAccount = useCallback(async () => {
+    await api("/api/me", { method: "DELETE" });
+    await supabaseBrowser()?.auth.signOut({ scope: "local" });
+    try {
+      // Progress belongs to the deleted player. Left behind, it would hide the next player's answers today.
+      for (const key of Object.keys(localStorage)) if (key.startsWith("cw-ack-")) localStorage.removeItem(key);
+      sessionStorage.clear();
+    } catch {
+      /* private mode */
+    }
+    setMe(null);
+  }, []);
+
   return (
-    <SessionContext.Provider value={{ status, me, mode, error, refresh, ensureIdentity, setMe }}>
+    <SessionContext.Provider value={{ status, me, mode, error, refresh, ensureIdentity, setMe, deleteAccount }}>
       {children}
     </SessionContext.Provider>
   );

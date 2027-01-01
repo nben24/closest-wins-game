@@ -27,6 +27,17 @@ final class Session {
         }
     }
 
+    /// Permanently deletes the player on the server, then starts over.
+    func deleteAccount() async throws {
+        struct Done: Decodable {}
+        let _: Done = try await API.shared.delete("/api/me")
+        await API.shared.auth.forget()
+        // Local progress belongs to the deleted player.
+        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        hasIdentity = false
+        player = nil
+    }
+
     func saveProfile(avatarId: String, adjective: String, noun: String) async throws {
         if !hasIdentity {
             if try await !API.shared.auth.signIn() {

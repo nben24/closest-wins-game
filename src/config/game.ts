@@ -12,6 +12,9 @@ export const CREATOR = {
   sourceUrl: "https://github.com/nben24/closest-wins-game",
 };
 
+/** Public contact address for the support and privacy pages. Without it they point to GitHub. */
+export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || null;
+
 /** Timezone that defines the daily challenge date and the Monday–Sunday week. */
 export const GAME_TIMEZONE = "America/New_York";
 

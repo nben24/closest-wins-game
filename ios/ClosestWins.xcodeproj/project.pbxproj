@@ -5,175 +5,343 @@
 	};
 	objectVersion = 77;
 	objects = {
-		C10500000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClosestWins.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		C10500000000000000000002 = {isa = PBXFileSystemSynchronizedRootGroup; path = ClosestWins; sourceTree = "<group>"; };
-		C10500000000000000000003 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C10500000000000000000004 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C10500000000000000000005 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+
+/* Begin PBXContainerItemProxy section */
+		C1050000000000000000000D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C1050000000000000000000E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C10500000000000000000006;
+			remoteInfo = ClosestWins;
+		};
+		C10500000000000000000017 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C1050000000000000000000E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C10500000000000000000006;
+			remoteInfo = ClosestWins;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		C10500000000000000000001 /* ClosestWins.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClosestWins.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C10500000000000000000008 /* ClosestWinsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClosestWinsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C10500000000000000000012 /* ClosestWinsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClosestWinsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1050000000000000000001B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		C10500000000000000000002 /* ClosestWins */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ClosestWins;
+			sourceTree = "<group>";
+		};
+		C10500000000000000000009 /* ClosestWinsTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ClosestWinsTests;
+			sourceTree = "<group>";
+		};
+		C10500000000000000000013 /* ClosestWinsUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ClosestWinsUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C10500000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1050000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10500000000000000000015 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C1050000000000000000001C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C10500000000000000000001 /* ClosestWins.app */,
+				C10500000000000000000008 /* ClosestWinsTests.xctest */,
+				C10500000000000000000012 /* ClosestWinsUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		C1050000000000000000001D = {
+			isa = PBXGroup;
+			children = (
+				C10500000000000000000002 /* ClosestWins */,
+				C10500000000000000000009 /* ClosestWinsTests */,
+				C10500000000000000000013 /* ClosestWinsUITests */,
+				C1050000000000000000001B /* Info.plist */,
+				C1050000000000000000001C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
 		C10500000000000000000006 /* ClosestWins */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = C10500000000000000000007;
-			buildPhases = (C10500000000000000000003, C10500000000000000000004, C10500000000000000000005);
-			buildRules = ();
-			dependencies = ();
-			fileSystemSynchronizedGroups = (C10500000000000000000002);
+			buildConfigurationList = C10500000000000000000007 /* Build configuration list for PBXNativeTarget "ClosestWins" */;
+			buildPhases = (
+				C10500000000000000000003 /* Sources */,
+				C10500000000000000000004 /* Frameworks */,
+				C10500000000000000000005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C10500000000000000000002 /* ClosestWins */,
+			);
 			name = ClosestWins;
 			productName = ClosestWins;
-			productReference = C10500000000000000000001;
+			productReference = C10500000000000000000001 /* ClosestWins.app */;
 			productType = "com.apple.product-type.application";
 		};
-		C10500000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClosestWinsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		C10500000000000000000009 = {isa = PBXFileSystemSynchronizedRootGroup; path = ClosestWinsTests; sourceTree = "<group>"; };
-		C1050000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C1050000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C1050000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C1050000000000000000000D = {isa = PBXContainerItemProxy; containerPortal = C1050000000000000000000E; proxyType = 1; remoteGlobalIDString = C10500000000000000000006; remoteInfo = ClosestWins; };
-		C1050000000000000000000F = {isa = PBXTargetDependency; target = C10500000000000000000006; targetProxy = C1050000000000000000000D; };
 		C10500000000000000000010 /* ClosestWinsTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = C10500000000000000000011;
-			buildPhases = (C1050000000000000000000A, C1050000000000000000000B, C1050000000000000000000C);
-			buildRules = ();
-			dependencies = (C1050000000000000000000F);
-			fileSystemSynchronizedGroups = (C10500000000000000000009);
+			buildConfigurationList = C10500000000000000000011 /* Build configuration list for PBXNativeTarget "ClosestWinsTests" */;
+			buildPhases = (
+				C1050000000000000000000A /* Sources */,
+				C1050000000000000000000B /* Frameworks */,
+				C1050000000000000000000C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C1050000000000000000000F /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C10500000000000000000009 /* ClosestWinsTests */,
+			);
 			name = ClosestWinsTests;
 			productName = ClosestWinsTests;
-			productReference = C10500000000000000000008;
+			productReference = C10500000000000000000008 /* ClosestWinsTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		C10500000000000000000012 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClosestWinsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		C10500000000000000000013 = {isa = PBXFileSystemSynchronizedRootGroup; path = ClosestWinsUITests; sourceTree = "<group>"; };
-		C10500000000000000000014 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C10500000000000000000015 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C10500000000000000000016 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C10500000000000000000017 = {isa = PBXContainerItemProxy; containerPortal = C1050000000000000000000E; proxyType = 1; remoteGlobalIDString = C10500000000000000000006; remoteInfo = ClosestWins; };
-		C10500000000000000000018 = {isa = PBXTargetDependency; target = C10500000000000000000006; targetProxy = C10500000000000000000017; };
 		C10500000000000000000019 /* ClosestWinsUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = C1050000000000000000001A;
-			buildPhases = (C10500000000000000000014, C10500000000000000000015, C10500000000000000000016);
-			buildRules = ();
-			dependencies = (C10500000000000000000018);
-			fileSystemSynchronizedGroups = (C10500000000000000000013);
+			buildConfigurationList = C1050000000000000000001A /* Build configuration list for PBXNativeTarget "ClosestWinsUITests" */;
+			buildPhases = (
+				C10500000000000000000014 /* Sources */,
+				C10500000000000000000015 /* Frameworks */,
+				C10500000000000000000016 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C10500000000000000000018 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C10500000000000000000013 /* ClosestWinsUITests */,
+			);
 			name = ClosestWinsUITests;
 			productName = ClosestWinsUITests;
-			productReference = C10500000000000000000012;
+			productReference = C10500000000000000000012 /* ClosestWinsUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		C1050000000000000000001B = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		C1050000000000000000001C = {isa = PBXGroup; children = (C10500000000000000000001, C10500000000000000000008, C10500000000000000000012); name = Products; sourceTree = "<group>"; };
-		C1050000000000000000001D = {isa = PBXGroup; children = (C10500000000000000000002, C10500000000000000000009, C10500000000000000000013, C1050000000000000000001B, C1050000000000000000001C); sourceTree = "<group>"; };
-		C1050000000000000000000E = {
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C1050000000000000000000E /* Project object */ = {
 			isa = PBXProject;
-			attributes = {BuildIndependentTargetsInParallel = 1; TargetAttributes = {C10500000000000000000019 = {TestTargetID = C10500000000000000000006; }; C10500000000000000000010 = {TestTargetID = C10500000000000000000006; }; }; };
-			buildConfigurationList = C1050000000000000000001E;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				TargetAttributes = {
+					C10500000000000000000010 = {
+						TestTargetID = C10500000000000000000006;
+					};
+					C10500000000000000000019 = {
+						TestTargetID = C10500000000000000000006;
+					};
+				};
+			};
+			buildConfigurationList = C1050000000000000000001E /* Build configuration list for PBXProject "ClosestWins" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, Base);
+			knownRegions = (
+				en,
+				Base,
+			);
 			mainGroup = C1050000000000000000001D;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = C1050000000000000000001C;
+			productRefGroup = C1050000000000000000001C /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (C10500000000000000000006, C10500000000000000000010, C10500000000000000000019);
+			targets = (
+				C10500000000000000000006 /* ClosestWins */,
+				C10500000000000000000010 /* ClosestWinsTests */,
+				C10500000000000000000019 /* ClosestWinsUITests */,
+			);
 		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C10500000000000000000005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1050000000000000000000C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10500000000000000000016 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C10500000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1050000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10500000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C1050000000000000000000F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C10500000000000000000006 /* ClosestWins */;
+			targetProxy = C1050000000000000000000D /* PBXContainerItemProxy */;
+		};
+		C10500000000000000000018 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C10500000000000000000006 /* ClosestWins */;
+			targetProxy = C10500000000000000000017 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
 		C1050000000000000000001F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1;
+				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
-				CLANG_ENABLE_MODULES = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.1;
-				CURRENT_PROJECT_VERSION = 1;
-				CODE_SIGN_STYLE = Automatic;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				ONLY_ACTIVE_ARCH = YES;
-				ENABLE_TESTABILITY = YES;
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				GCC_OPTIMIZATION_LEVEL = 0;
 			};
 			name = Debug;
 		};
 		C10500000000000000000020 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 0.1;
-				CURRENT_PROJECT_VERSION = 1;
-				CODE_SIGN_STYLE = Automatic;
+				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
 		};
-		C1050000000000000000001E = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				C1050000000000000000001F,
-				C10500000000000000000020,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		C10500000000000000000021 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Closest Wins";
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Debug;
 		};
 		C10500000000000000000022 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Closest Wins";
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
-		};
-		C10500000000000000000007 = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				C10500000000000000000021,
-				C10500000000000000000022,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
 		};
 		C10500000000000000000023 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.tests;
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ClosestWins.app/ClosestWins";
 			};
 			name = Debug;
@@ -181,27 +349,18 @@
 		C10500000000000000000024 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.tests;
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ClosestWins.app/ClosestWins";
 			};
 			name = Release;
 		};
-		C10500000000000000000011 = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				C10500000000000000000023,
-				C10500000000000000000024,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		C10500000000000000000025 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = ClosestWins;
 			};
 			name = Debug;
@@ -209,21 +368,52 @@
 		C10500000000000000000026 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.closestwins.localapp.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = ClosestWins;
 			};
 			name = Release;
 		};
-		C1050000000000000000001A = {
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C10500000000000000000007 /* Build configuration list for PBXNativeTarget "ClosestWins" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				C10500000000000000000025,
-				C10500000000000000000026,
+				C10500000000000000000021 /* Debug */,
+				C10500000000000000000022 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		C10500000000000000000011 /* Build configuration list for PBXNativeTarget "ClosestWinsTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10500000000000000000023 /* Debug */,
+				C10500000000000000000024 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C1050000000000000000001A /* Build configuration list for PBXNativeTarget "ClosestWinsUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10500000000000000000025 /* Debug */,
+				C10500000000000000000026 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C1050000000000000000001E /* Build configuration list for PBXProject "ClosestWins" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1050000000000000000001F /* Debug */,
+				C10500000000000000000020 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
 	};
-	rootObject = C1050000000000000000000E;
+	rootObject = C1050000000000000000000E /* Project object */;
 }

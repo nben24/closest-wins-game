@@ -57,6 +57,7 @@ export default function AboutPage() {
           <h2 className="font-display text-xl font-extrabold">Privacy</h2>
           <p>No email, password, birthday or location. You pick an avatar and a nickname from friendly word lists.</p>
           <p>Your guest account lives in this browser. Clearing site data or switching devices starts a new player.</p>
+          <p><Link href="/privacy" className="font-bold underline underline-offset-2">Privacy policy</Link> · <Link href="/support" className="font-bold underline underline-offset-2">Support</Link></p>
         </section>
         <section className="card space-y-2 p-5">
           <h2 className="font-display text-xl font-extrabold">Fair play</h2>

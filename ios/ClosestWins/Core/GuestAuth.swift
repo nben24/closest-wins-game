@@ -65,6 +65,11 @@ actor GuestAuth {
         return true
     }
 
+    /// Forgets this device's guest. Only for a deleted account: there's no way back to it.
+    func forget() {
+        save(nil)
+    }
+
     private func save(_ new: Tokens?) {
         tokens = new
         store.save(new)

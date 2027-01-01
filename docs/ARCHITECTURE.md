@@ -368,6 +368,8 @@ Code: `src/lib/server/challenges.ts` and the pure picker in `src/lib/scheduler.t
 
 A player account belongs to one browser, or to one phone in the iPhone app. Clearing site data creates a new player. There is no recovery, and that is by design.
 
+**Deleting an account** (`account.ts`, `DELETE /api/me`). Hands over the player's groups, then deletes the player, which cascades to games, memberships, feedback and winner codes. In Supabase mode it also deletes the anonymous `auth.users` row, and emails the admin if that fails. Administrators keep their login. The privacy policy and Apple's rules promise this, so a new table with player data must cascade from `players` or be cleaned up here. If you start collecting something new, update `/privacy`, `ios/ClosestWins/PrivacyInfo.xcprivacy` and the App Store privacy answers.
+
 ## 12. Groups, leaderboards and results
 
 **Groups** (`groups.ts`). Up to 20 groups per player and 50 members per group. When the owner leaves, the earliest member takes over. When the last member leaves, the group is deleted. Only the owner can remove members or change the invite code. Someone outside the group gets the same 404 as for a group that doesn't exist.
@@ -399,6 +401,7 @@ Shared errors: 400 `invalid_request` (failed validation), 400 `invalid_json`, 41
 | Route | Access | Input | Returns | Limit |
 |---|---|---|---|---|
 | `GET /api/me` | Anyone | | `mode`, `hasIdentity`, `isAnonymous`, `player` or null | |
+| `DELETE /api/me` | Identity | | `ok` (permanently deletes the account) | 5 per hour |
 | `GET /api/session` | Anyone | | `mode`, and `supabase` with its public `url` and `publishableKey`, or null | |
 | `POST /api/session` | Local mode | | `ok` | 30 per hour per IP |
 | `POST /api/profile` | Identity | `avatarId`, `adjective`, `noun` | `player` | 20 per hour |

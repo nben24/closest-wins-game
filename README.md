@@ -79,7 +79,7 @@ Admin status is checked on the server for every admin page, action and API route
 
 1. Push this repository to GitHub and import it in Vercel (framework: Next.js; defaults are fine).
 2. Set environment variables (Production + Preview) — see `.env.example`:
-   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `DATABASE_URL` (all three are set automatically if you connect Supabase from Vercel's **Storage** tab — `POSTGRES_URL` is used as the database URL), `CRON_SECRET`, optionally `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `DATABASE_CA_CERT`, `NEXT_PUBLIC_GAME_TITLE`, `NEXT_PUBLIC_GAME_LAUNCH_DATE`.
+   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `DATABASE_URL` (all three are set automatically if you connect Supabase from Vercel's **Storage** tab — `POSTGRES_URL` is used as the database URL), `CRON_SECRET`, optionally `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `DATABASE_CA_CERT`, `NEXT_PUBLIC_GAME_TITLE`, `NEXT_PUBLIC_GAME_LAUNCH_DATE`, `NEXT_PUBLIC_SUPPORT_EMAIL` (public: shown on `/support` and `/privacy`, which point to GitHub issues without it).
    Do **not** set `LOCAL_ADMIN_PASSWORD` or `ALLOW_DEMO_CONTENT=true` in production.
 3. Deploy. Production deploys apply pending migrations automatically (`vercel.json` → `npm run vercel-build`); preview deploys don't touch the database schema. Local mode refuses to run on Vercel, so a missing variable fails loudly instead of silently using an ephemeral database.
 

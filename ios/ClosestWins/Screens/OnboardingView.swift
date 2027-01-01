@@ -58,6 +58,10 @@ struct OnboardingView: View {
             Text("No email or password. Your history is saved on this device only.")
                 .font(.game(.footnote))
                 .foregroundStyle(Theme.inkSoft)
+            Link("Privacy policy", destination: URL(string: GameText.siteURL + "/privacy")!)
+                .font(.game(.footnote, weight: .bold))
+                .foregroundStyle(Theme.sky)
+                .frame(minHeight: 44)
         }
     }
 
