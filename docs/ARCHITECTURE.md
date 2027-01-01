@@ -138,6 +138,7 @@ src/
       ai/                     pipeline, provider, prompts, schemas, budget, pricing
 supabase/migrations/          SQL, applied in name order
 scripts/                      command line entry points
+ios/                          native iPhone app (SwiftUI), a client of the same JSON API
 tests/                        Vitest; tests/support has freshDb, makePlayer, fakeClock
 e2e/                          Playwright
 ```
@@ -357,7 +358,7 @@ Code: `src/lib/server/challenges.ts` and the pure picker in `src/lib/scheduler.t
 
 ## 11. Players, identity and admin access
 
-**Identity** (`identity.ts`). In Supabase mode the browser signs in anonymously and the server reads verified claims with `getClaims()`. In local mode `POST /api/session` sets a signed cookie, `cw_local_uid`. The local admin uses `cw_local_admin`, valid for 12 hours.
+**Identity** (`identity.ts`). In Supabase mode the browser signs in anonymously and the server reads verified claims with `getClaims()`. The iPhone app does the same, but sends its access token as `Authorization: Bearer` instead of a cookie. A request with an `Authorization` header is judged by that token alone; its cookies are ignored. In local mode `POST /api/session` sets a signed cookie, `cw_local_uid`, for browsers and the app alike. The local admin uses `cw_local_admin`, valid for 12 hours.
 
 **Player.** An identity becomes a player when it saves a profile. `requirePlayer()` throws 401 `unauthorized` without an identity and 409 `no_profile` without a player.
 
@@ -365,7 +366,7 @@ Code: `src/lib/server/challenges.ts` and the pure picker in `src/lib/scheduler.t
 
 **Admin** (`src/lib/server/admin/auth.ts`). In Supabase mode an admin is a user who isn't anonymous and has a row in `admins`. `getAdmin()` returns an `actor` string. Pass it to audited functions.
 
-A player account belongs to one browser. Clearing site data creates a new player. There is no recovery, and that is by design.
+A player account belongs to one browser, or to one phone in the iPhone app. Clearing site data creates a new player. There is no recovery, and that is by design.
 
 ## 12. Groups, leaderboards and results
 
@@ -398,6 +399,7 @@ Shared errors: 400 `invalid_request` (failed validation), 400 `invalid_json`, 41
 | Route | Access | Input | Returns | Limit |
 |---|---|---|---|---|
 | `GET /api/me` | Anyone | | `mode`, `hasIdentity`, `isAnonymous`, `player` or null | |
+| `GET /api/session` | Anyone | | `mode`, and `supabase` with its public `url` and `publishableKey`, or null | |
 | `POST /api/session` | Local mode | | `ok` | 30 per hour per IP |
 | `POST /api/profile` | Identity | `avatarId`, `adjective`, `noun` | `player` | 20 per hour |
 | `GET /api/play/state` | Player | | `PlayState` | |
@@ -564,6 +566,8 @@ Player pages are client components that call the JSON API with `api()` from `src
 
 **Accessibility.** Keep labels, `role="status"` messages, visible focus, targets of about 44 pixels, and reduced motion support. End to end tests find elements by these labels, so renaming one can break a test.
 
+**iPhone app.** `ios/` holds a native SwiftUI app that uses the same JSON API. See [ios/README.md](../ios/README.md), which lists the Swift files that mirror web code. Installed copies can't be updated at will, so keep API changes backward compatible: add fields, and don't rename or remove the ones the app reads.
+
 **Server and client boundary.** A server file may import only components or types from a `"use client"` file. A plain function becomes a client reference and crashes at runtime. Put shared helpers in a neutral file such as `labels.ts`. `tests/boundaries.test.ts` checks this.
 
 ## 18. Security model
@@ -601,6 +605,7 @@ Reset what you replace, for example with `resetClock()`. Other test hooks: `setA
 | Automation or email | `automation`, `alert-emails` |
 | Groups, boards, guesses, feedback | `groups`, `leaderboard`, `guesses`, `feedback` |
 | Names or sharing | `names-ranking-share` |
+| Identity or app sign-in | `identity` |
 | Migrations | `db` |
 | Admin answers or imports | `answers`, `boundaries` |
 

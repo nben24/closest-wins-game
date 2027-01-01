@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { appMode, env } from "@/lib/env";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -8,7 +8,8 @@ import { supabaseServer } from "@/lib/supabase/server";
  * Who is making this request. Identity is never derived from a nickname.
  *
  *  - Supabase mode: a verified Supabase Auth JWT (anonymous sign-in for
- *    players; email/password for administrators).
+ *    players; email/password for administrators). Browsers send it in cookies,
+ *    the iPhone app in an Authorization header.
  *  - Local mode: an HMAC-signed, httpOnly cookie holding a random id.
  */
 export interface Identity {
@@ -41,7 +42,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function getIdentity(): Promise<Identity | null> {
   if (appMode() === "supabase") {
     const supabase = await supabaseServer();
-    const { data, error } = await supabase.auth.getClaims();
+    // A request that sends a token is judged by that token alone, never by its cookies.
+    const authorization = (await headers()).get("authorization");
+    const bearer = authorization?.match(/^Bearer +(\S+)$/i)?.[1];
+    if (authorization && !bearer) return null;
+    const { data, error } = await supabase.auth.getClaims(bearer);
     const claims = data?.claims;
     if (error || !claims?.sub || !UUID_RE.test(String(claims.sub))) return null;
     return {
